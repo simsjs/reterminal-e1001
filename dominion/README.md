@@ -66,6 +66,30 @@ It checks every 2 hours and serves the result to LaraPaper as JSON. It only read
 - **Dominion's raw bill-forecast response** (to see every field they send): `http://localhost:4570/raw.json?token=<DOMINION_BRIDGE_TOKEN>`
 - **Status:** `http://localhost:4570/health`
 
+## Usage history (for your own analysis)
+
+Every 30-minute reading is also saved permanently in a SQLite database on the Pi: `/data/dominion/usage.db`, in the `larapaper_dominion` Docker volume, so it survives rebuilds.
+
+- **Each refresh** saves the readings it fetched, the last bill Dominion reports and, once a day, the current billing cycle with Dominion's raw response. Dominion only ever shows the latest bill, so the bill history builds up from the day this was switched on.
+- **Backfill.** The first time it starts, the bridge downloads your older history in the background. It goes back 30 days at a time, pausing 20 seconds between requests, until Dominion has nothing for 90 days in a row (or 6 years back). Expect it to take about 15 minutes per year of history. Progress is saved after each step, so a restart carries on where it stopped, and once it finishes it doesn't run again. To walk the history again, for example to fill gaps, set `DOMINION_BACKFILL_RESTART=1`, run `docker compose up -d bridges`, then set it back to 0.
+
+Check progress and download the data on the Pi (replace `<token>` with `DOMINION_BRIDGE_TOKEN`):
+
+```bash
+curl -s "http://localhost:4570/dominion/history.json?token=<token>"        # how much is stored, backfill status
+curl -s "http://localhost:4570/dominion/intervals.csv?token=<token>" -o intervals.csv   # every half hour
+curl -s "http://localhost:4570/dominion/daily.csv?token=<token>" -o daily.csv           # one row per day
+curl -s "http://localhost:4570/dominion/bills.csv?token=<token>" -o bills.csv
+```
+
+Add `&from=2025-01-01&to=2025-12-31` to limit the dates. To copy the database file itself off the Pi:
+
+```bash
+docker compose cp bridges:/data/dominion/usage.db ./usage.db
+```
+
+Tables: `intervals` (start time, date, kWh, kWh sent back), `bills`, `cycle_snapshots` and `meta`. Each is described in `bridges/dominion_store.py`.
+
 ## Settings (`larapaper/.env`)
 
 | Variable | Default | |
@@ -73,6 +97,8 @@ It checks every 2 hours and serves the result to LaraPaper as JSON. It only read
 | `DOMINION_REFRESH_MINUTES` | 120 | How often the bridge checks Dominion (minimum 30) |
 | `DOMINION_ACCOUNT` / `DOMINION_METER` | from `select-account` | Pin a specific account and meter |
 | `DOMINION_DEMO` | 0 | `1` shows sample data |
+| `DOMINION_BACKFILL` | 1 | `0` skips downloading older history |
+| `DOMINION_BACKFILL_RESTART` | 0 | `1` for one start walks the history again |
 
 The logo is `images/logo.png`, kept on the Pi and ignored by git. Any black-on-white or colored PNG works: the bridge trims it and converts it to solid black and white at 54 px tall (set `DOMINION_LOGO_HEIGHT` on the `bridges` service to change that). After changing it, run `docker compose restart bridges`.
 

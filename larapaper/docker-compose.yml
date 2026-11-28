@@ -123,6 +123,8 @@ services:
       - DOMINION_METER=${DOMINION_METER:-}
       - DOMINION_REFRESH_MINUTES=${DOMINION_REFRESH_MINUTES:-120}
       - DOMINION_DEMO=${DOMINION_DEMO:-0}
+      - DOMINION_BACKFILL=${DOMINION_BACKFILL:-1}               # download older history once into /data/dominion/usage.db
+      - DOMINION_BACKFILL_RESTART=${DOMINION_BACKFILL_RESTART:-0}  # 1 for one start: walk the history again
     volumes:
       # Your own pictures of the house for each season and weather (not in git).
       - ../weather/images:/app/images/weather:ro

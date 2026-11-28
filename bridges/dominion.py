@@ -10,6 +10,10 @@ on your account.
 
     GET /dominion.json      panel data (what the recipe uses)
     GET /raw.json           the untouched bill-forecast response, for checking which fields Dominion sends
+    GET /dominion/history.json            what's stored in the usage database, and backfill progress
+    GET /dominion/intervals.csv?from=&to= every stored 30-minute reading (dates YYYY-MM-DD, both optional)
+    GET /dominion/daily.csv?from=&to=     one row per day: total kWh, peak and lowest half hour
+    GET /dominion/bills.csv               each bill seen so far
     GET /health
 
 Auth: send `Authorization: Bearer <DOMINION_BRIDGE_TOKEN>` (or ?token=...). /health is open.
@@ -39,6 +43,11 @@ Environment:
     DOMINION_LOGO_FILE  image for the top-right corner (default /app/images/dominion/logo.png).
                         Converted to crisp 1-bit at startup.
     DOMINION_LOGO_HEIGHT  logo height on screen in px, default 54 (width follows the image, max 170)
+    DOMINION_DB_FILE    usage database, default /data/dominion/usage.db (see dominion_store.py)
+    DOMINION_BACKFILL   "0" to skip downloading older history (default on; it runs once)
+    DOMINION_BACKFILL_YEARS     how far back to try at most, default 6
+    DOMINION_BACKFILL_PAUSE_SECONDS  pause between 30-day requests, default 20
+    DOMINION_BACKFILL_RESTART   "1" for one start to walk the history again (fills any gaps)
 """
 
 from __future__ import annotations
@@ -59,9 +68,10 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from common import check_token, flag, page_info, setting
+import dominion_store
 
 NAME = "energy"
 log = logging.getLogger("energy")
@@ -411,6 +421,40 @@ class Source:
         self._unsaved = None
         log.info("Saved refreshed Dominion tokens")
 
+    def _client(self, session: Any) -> Any:
+        from dompower import DompowerClient
+
+        tokens = self._load_tokens()
+        return DompowerClient(
+            session,
+            access_token=tokens.get("access_token"),
+            refresh_token=tokens.get("refresh_token"),
+            token_update_callback=self._save_tokens,
+        )
+
+    async def _ids(self, client: Any) -> tuple[str, str]:
+        tokens = self._load_tokens()
+        account = self.account or tokens.get("selected_account")
+        meter = self.meter or tokens.get("selected_meter")
+        if not (account and meter):
+            info = await client.async_get_customer_info()
+            acct = info.default_account
+            if not acct or not acct.primary_meter:
+                raise RuntimeError("No active Dominion account with a meter found")
+            account, meter = acct.account_number, acct.primary_meter.device_id
+            log.info("Using account ending %s", account[-4:])
+        return account, meter
+
+    async def fetch_history(self, start: date, end: date) -> int:
+        """Download one stretch of older readings into the usage database. Returns readings stored."""
+        import aiohttp
+
+        async with aiohttp.ClientSession() as session:
+            client = self._client(session)
+            account, meter = await self._ids(client)
+            usage = await client.async_get_interval_usage(account, meter, start, end)
+        return store.add_readings(usage)
+
     async def keepalive(self) -> None:
         """Rotate the token pair so the refresh token never sits idle long enough to expire."""
         if DEMO or not (TOKEN_FILE.exists() or self._unsaved):
@@ -436,27 +480,11 @@ class Source:
             return
 
         import aiohttp
-        from dompower import DompowerClient
         from dompower.const import ENDPOINT_BILL_FORECAST
 
-        tokens = self._load_tokens()
-        account = self.account or tokens.get("selected_account")
-        meter = self.meter or tokens.get("selected_meter")
-
         async with aiohttp.ClientSession() as session:
-            client = DompowerClient(
-                session,
-                access_token=tokens.get("access_token"),
-                refresh_token=tokens.get("refresh_token"),
-                token_update_callback=self._save_tokens,
-            )
-            if not (account and meter):
-                info = await client.async_get_customer_info()
-                acct = info.default_account
-                if not acct or not acct.primary_meter:
-                    raise RuntimeError("No active Dominion account with a meter found")
-                account, meter = acct.account_number, acct.primary_meter.device_id
-                log.info("Using account ending %s", account[-4:])
+            client = self._client(session)
+            account, meter = await self._ids(client)
 
             fc = await client.async_get_bill_forecast(account)
             with contextlib.suppress(Exception):
@@ -480,9 +508,17 @@ class Source:
         readings = [Reading(u.timestamp, u.consumption, u.generation) for u in usage]
         self.panel, self.error, self.last_ok = build_panel(cycle, readings, now, end_estimated), None, now
         log.info("Refreshed: %s kWh this cycle, %d readings", cycle.usage_kwh, len(readings))
+        # Keep a permanent copy. A storage problem must never blank the screen.
+        try:
+            store.add_readings(readings)
+            store.add_bill(cycle.last_start, cycle.last_end, cycle.last_charges, cycle.last_usage)
+            store.add_snapshot(now, cycle, end_estimated, self.raw)
+        except Exception as err:
+            log.warning("Couldn't save to the usage database: %s: %s", type(err).__name__, err)
 
 
 source = Source()
+store = dominion_store.Store(tz=TZ)
 router = APIRouter()
 
 
@@ -515,10 +551,54 @@ async def _keepalive_loop() -> None:
             log.warning("Token keep-alive failed: %s: %s", type(err).__name__, err)
 
 
+async def _backfill_loop() -> None:
+    """Walk back through Dominion's history 30 days at a time until it runs out."""
+    await asyncio.sleep(120)  # let the first normal refresh (and any token rotation) settle
+    while not (TOKEN_FILE.exists() or source._unsaved):
+        await asyncio.sleep(600)  # not logged in yet
+    failures = 0
+    while True:
+        today = datetime.now(TZ).date()
+        plan = dominion_store.backfill_plan(store, today, HISTORY_DAYS)
+        if plan is None:
+            return
+        end, streak = plan
+        start = end - timedelta(days=dominion_store.BACKFILL_CHUNK_DAYS - 1)
+        limit = today - timedelta(days=365 * dominion_store.BACKFILL_YEARS)
+        if streak >= dominion_store.EMPTY_CHUNKS_TO_STOP or end < limit:
+            first = store.oldest_day()
+            store.set_meta(backfill_status="done", backfill_finished=datetime.now(TZ).isoformat(timespec="seconds"),
+                           backfill_oldest=first.isoformat() if first else None)
+            log.info("Backfill finished: history goes back to %s", first)
+            return
+        try:
+            async with _token_lock:
+                n = await source.fetch_history(start, end)
+            failures = 0
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:
+            failures += 1
+            log.warning("Backfill %s to %s failed (%d): %s: %s", start, end, failures, type(err).__name__, err)
+            if failures < 3:
+                await asyncio.sleep(600)
+                continue
+            n = 0  # Dominion may refuse dates before your meter's history; count it as empty
+            failures = 0
+        streak = streak + 1 if n == 0 else 0
+        store.set_meta(backfill_status="running", backfill_cursor=start.isoformat(), backfill_empty_streak=streak,
+                       backfill_last_chunk=f"{start}..{end}: {n} readings")
+        log.info("Backfill %s to %s: %d readings", start, end, n)
+        await asyncio.sleep(dominion_store.BACKFILL_PAUSE_SECONDS)
+
+
 def start() -> list:
     if not BRIDGE_TOKEN:
         log.warning("DOMINION_BRIDGE_TOKEN is not set; anyone on your network can read your usage")
-    return [_loop(), _keepalive_loop()]
+    tasks = [_loop(), _keepalive_loop()]
+    if dominion_store.BACKFILL and not DEMO:
+        tasks.append(_backfill_loop())
+    return tasks
 
 
 def health() -> dict[str, Any]:
@@ -527,7 +607,27 @@ def health() -> dict[str, Any]:
         "demo": DEMO,
         "last_ok": source.last_ok.isoformat() if source.last_ok else None,
         "error": source.error,
+        "stored_days": _stored_days(),
+        "backfill": _backfill_state(),
     }
+
+
+def _stored_days() -> int | None:
+    if DEMO:
+        return None
+    try:
+        return store.summary()["days_with_data"]
+    except Exception:
+        return None
+
+
+def _backfill_state() -> str | None:
+    if DEMO:
+        return None
+    try:
+        return store.get_meta("backfill_status") or ("waiting" if dominion_store.BACKFILL else "off")
+    except Exception:
+        return None
 
 
 @router.get("/dominion.json")
@@ -545,3 +645,38 @@ async def dominion_json(request: Request) -> JSONResponse:
 async def raw_json(request: Request) -> JSONResponse:
     check_token(request, BRIDGE_TOKEN)
     return JSONResponse(source.raw or {"note": "No bill-forecast response yet" + (" (demo mode)" if DEMO else "")})
+
+
+@router.get("/dominion/history.json")
+async def history_json(request: Request) -> JSONResponse:
+    check_token(request, BRIDGE_TOKEN)
+    return JSONResponse(store.summary())
+
+
+def _csv(kind: str, request: Request) -> StreamingResponse:
+    check_token(request, BRIDGE_TOKEN)
+    q = request.query_params
+    for key in ("from", "to"):
+        if q.get(key):
+            date.fromisoformat(q[key])  # 500s on nonsense rather than a silent empty file
+    name = f"dominion-{kind}.csv"
+    return StreamingResponse(
+        store.csv(kind, q.get("from"), q.get("to")),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+@router.get("/dominion/intervals.csv")
+async def intervals_csv(request: Request) -> StreamingResponse:
+    return _csv("intervals", request)
+
+
+@router.get("/dominion/daily.csv")
+async def daily_csv(request: Request) -> StreamingResponse:
+    return _csv("daily", request)
+
+
+@router.get("/dominion/bills.csv")
+async def bills_csv(request: Request) -> StreamingResponse:
+    return _csv("bills", request)
