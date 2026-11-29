@@ -43,6 +43,11 @@ Environment:
     DOMINION_LOGO_FILE  image for the top-right corner (default /app/images/dominion/logo.png).
                         Converted to crisp 1-bit at startup.
     DOMINION_LOGO_HEIGHT  logo height on screen in px, default 54 (width follows the image, max 170)
+    DOMINION_USERNAME / DOMINION_PASSWORD  optional. If set, the bridge logs back in by itself
+                        when Dominion ends the session, reusing the saved cookies so no texted code
+                        is needed. If Dominion does ask for a code, it stops and /health says to run
+                        `dompower login` again.
+    DOMINION_COOKIE_FILE  default /data/dominion/cookies.json (written by `dompower login --cookies`)
     DOMINION_DB_FILE    usage database, default /data/dominion/usage.db (see dominion_store.py)
     DOMINION_BACKFILL   "0" to skip downloading older history (default on; it runs once)
     DOMINION_BACKFILL_YEARS     how far back to try at most, default 6
@@ -61,6 +66,7 @@ import logging
 import math
 import os
 import random
+import time
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -84,6 +90,10 @@ REFRESH_MINUTES = max(30, int(setting("DOMINION", "REFRESH_MINUTES", "120") or 1
 # that, so the tokens must be rotated far more often than the data is fetched.
 KEEPALIVE_MINUTES = max(5, int(setting("DOMINION", "KEEPALIVE_MINUTES", "20") or 20))
 DEMO = flag("DOMINION", "DEMO")
+USERNAME = setting("DOMINION", "USERNAME")
+PASSWORD = setting("DOMINION", "PASSWORD")
+COOKIE_FILE = Path(setting("DOMINION", "COOKIE_FILE", "/data/dominion/cookies.json"))
+RELOGIN_MIN_GAP_SECONDS = 30 * 60
 HISTORY_DAYS = 9  # enough for 7 full days plus a day or two of reporting lag
 
 # Pixel sizes the recipe draws with (full layout). Kept here so the template stays simple.
@@ -392,6 +402,62 @@ class Source:
         # Both tokens rotate on every refresh. If saving a new pair fails, it's kept here so the
         # bridge keeps working until it restarts. Cleared once a save works again.
         self._unsaved: dict[str, str] | None = None
+        # Automatic re-login: when it last ran, and why it can't (needs a texted code, bad password).
+        self._last_relogin: float | None = None
+        self.login_blocked: str | None = None
+        self._blocked_token_mtime: float | None = None
+
+    def _token_mtime(self) -> float | None:
+        with contextlib.suppress(OSError):
+            return TOKEN_FILE.stat().st_mtime
+        return None
+
+    async def relogin(self) -> bool:
+        """Log in again with the saved email, password and cookies. True if it worked."""
+        if not (USERNAME and PASSWORD):
+            return False
+        if self.login_blocked:
+            # A manual `dompower login` since the block rewrites the token file: try again then.
+            if self._token_mtime() == self._blocked_token_mtime:
+                return False
+            self.login_blocked = None
+        if self._last_relogin is not None and time.monotonic() - self._last_relogin < RELOGIN_MIN_GAP_SECONDS:
+            return False
+        self._last_relogin = time.monotonic()
+
+        import aiohttp
+        from dompower import DompowerClient
+        from dompower.exceptions import InvalidCredentialsError, TFARequiredError
+
+        log.warning("Dominion session ended; logging back in automatically")
+        async with aiohttp.ClientSession() as session:
+            client = DompowerClient(session)
+            try:
+                await client.async_login(USERNAME, PASSWORD, cookie_file=COOKIE_FILE)
+            except TFARequiredError:
+                self._block("Dominion wants a new texted or emailed code. Run `dompower login` again (see README).")
+                return False
+            except InvalidCredentialsError:
+                self._block("Dominion rejected DOMINION_USERNAME / DOMINION_PASSWORD. Check them in .env.")
+                return False
+            tm = client._token_manager  # noqa: SLF001 - dompower has no public getter for the new pair
+            self._save_tokens(tm.access_token, tm.refresh_token)
+        log.info("Logged back in to Dominion")
+        return True
+
+    def _block(self, why: str) -> None:
+        self.login_blocked = why
+        self._blocked_token_mtime = self._token_mtime()
+        log.error("Automatic Dominion login stopped: %s", why)
+
+    async def guarded(self, op: Any) -> Any:
+        """Run op(); if the Dominion session has ended, log back in once and retry."""
+        try:
+            return await op()
+        except Exception as err:
+            if _is_auth_failure(err) and await self.relogin():
+                return await op()
+            raise
 
     def _load_tokens(self) -> dict[str, Any]:
         data: dict[str, Any] = {}
@@ -517,6 +583,14 @@ class Source:
             log.warning("Couldn't save to the usage database: %s: %s", type(err).__name__, err)
 
 
+def _is_auth_failure(err: Exception) -> bool:
+    from dompower.exceptions import ApiError, AuthenticationError
+
+    if isinstance(err, AuthenticationError):
+        return True
+    return isinstance(err, ApiError) and "token refresh failed" in str(err).lower()
+
+
 source = Source()
 store = dominion_store.Store(tz=TZ)
 router = APIRouter()
@@ -530,7 +604,7 @@ async def _loop() -> None:
     while True:
         try:
             async with _token_lock:
-                await source.refresh()
+                await (source.refresh() if DEMO else source.guarded(source.refresh))
         except asyncio.CancelledError:
             raise
         except Exception as err:  # keep serving the last good data
@@ -544,7 +618,7 @@ async def _keepalive_loop() -> None:
         await asyncio.sleep(KEEPALIVE_MINUTES * 60)
         try:
             async with _token_lock:
-                await source.keepalive()
+                await source.guarded(source.keepalive)
         except asyncio.CancelledError:
             raise
         except Exception as err:
@@ -573,7 +647,7 @@ async def _backfill_loop() -> None:
             return
         try:
             async with _token_lock:
-                n = await source.fetch_history(start, end)
+                n = await source.guarded(lambda: source.fetch_history(start, end))
             failures = 0
         except asyncio.CancelledError:
             raise
@@ -607,6 +681,7 @@ def health() -> dict[str, Any]:
         "demo": DEMO,
         "last_ok": source.last_ok.isoformat() if source.last_ok else None,
         "error": source.error,
+        "login": None if DEMO else (source.login_blocked or ("auto re-login on" if USERNAME and PASSWORD else "manual only")),
         "stored_days": _stored_days(),
         "backfill": _backfill_state(),
     }
