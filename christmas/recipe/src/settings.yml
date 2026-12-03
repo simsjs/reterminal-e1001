@@ -1,0 +1,13 @@
+---
+name: Merry Christmas Chris
+strategy: static
+static_data: '{}'
+refresh_interval: 1440
+no_screen_padding: 'yes'
+dark_mode: 'no'
+framework_version: latest
+custom_fields:
+- keyname: about
+  field_type: author_bio
+  name: About
+  description: A one-off Christmas card for an 800 x 480 e-paper display. The picture is built into the recipe, so it needs no bridge, no internet and no settings.
