@@ -1,5 +1,5 @@
 """One service for the screens that need data from outside: weather, fitness
-(Strava), Polestar, home energy (Dominion) and the Premier League.
+(Strava), Polestar, home energy (Dominion), the Premier League and the car market.
 
 Each screen lives in its own module and keeps its own routes, token and
 refresh loop; a screen that fails never stops the others. LaraPaper still
@@ -30,13 +30,14 @@ from fastapi import FastAPI, Request
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("bridges")
 
+import cars  # noqa: E402
 import dominion  # noqa: E402
 import football  # noqa: E402
 import polestar  # noqa: E402
 import strava  # noqa: E402
 import weather  # noqa: E402
 
-SCREENS = [weather, strava, polestar, dominion, football]
+SCREENS = [weather, strava, polestar, dominion, football, cars]
 
 
 @asynccontextmanager

@@ -20,3 +20,7 @@ weather/images/*
 # Club crest pictures for the Premier League screen stay on the Pi, out of git.
 football/images/*
 !football/images/README.md
+
+# Model pictures for the car market screen stay on the Pi, out of git.
+cars/images/*
+!cars/images/README.md

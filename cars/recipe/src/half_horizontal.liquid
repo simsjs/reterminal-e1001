@@ -1,0 +1,18 @@
+<div class="view view--half_horizontal">
+  <div class="layout" style="padding: 0">
+    <div class="cm" style="align-items: center">
+    {% if ok != true %}
+      <div class="cm-empty"><div style="font-size: 22px; font-weight: 700">No listings yet</div></div>
+    {% else %}
+      {% for col in columns %}
+        {% unless forloop.first %}<div class="cm-vrule" style="align-self: stretch"></div>{% endunless %}
+        <div class="cm-col" style="justify-content: center; gap: 6px">
+          <div class="cm-make">{{ col.make }} {{ col.model }}</div>
+          <div style="font-size: 30px; font-weight: 800; letter-spacing: -0.03em">{{ col.low }}</div>
+          <div style="font-size: 14px; font-weight: 600">{{ col.count_s }} for sale{% if col.under_s != "" %} · {{ col.under_s }}{% endif %}</div>
+        </div>
+      {% endfor %}
+    {% endif %}
+    </div>
+  </div>
+</div>

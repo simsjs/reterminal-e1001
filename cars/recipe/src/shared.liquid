@@ -1,0 +1,172 @@
+{% comment %} ==== BEGIN shared header: copied from shared/ by tools/build-recipes.sh. Edit it there, not here. ==== {% endcomment %}
+{% assign kbh_font = trmnl.plugin_settings.custom_fields_values.font_base | default: "http://kitchen-board:8080" %}
+<style>
+  /* Fonts are served by the kitchen-board container. */
+  @font-face { font-family: "KB Mono"; src: url("{{ kbh_font }}/fonts/SpaceMono-Regular.ttf") format("truetype"); font-weight: 400; }
+  @font-face { font-family: "KB Mono"; src: url("{{ kbh_font }}/fonts/SpaceMono-Bold.ttf") format("truetype"); font-weight: 700; }
+  /* Screen header: page dots, title, Wi-Fi and battery. Shared by every screen.
+     This is the only place to change how the header looks. After editing, run
+     tools/build-recipes.sh, which copies it into the four recipes and into the
+     calendar service. (e-ink is 1-bit, so everything is pure black or white.) */
+  .kbh { position: absolute; left: 0; top: 0; width: 800px; height: 44px; border-bottom: 3px solid #000; box-sizing: border-box;
+    display: flex; align-items: center; padding: 0 21px 0 20px; color: #000; }
+  .kbh * { box-sizing: border-box; }
+  .kbh .dots { display: flex; gap: 6px; margin-right: 13px; }
+  .kbh .dot { width: 10px; height: 10px; border: 2px solid #000; border-radius: 50%; }
+  .kbh .dot.on { background: #000; }
+  .kbh .hdr-title { font: 700 14px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.8px; }
+  .kbh .hdr-right { margin-left: auto; display: flex; align-items: center; font: 700 14px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.8px; }
+  .kbh .upd { margin-right: 14px; }
+  .kbh .wifi { margin: 0 14px 0 0; width: 21px; height: 16px; }
+  .kbh .wifi path { fill: none; stroke: #000; stroke-width: 2.6; stroke-linecap: round; }
+  .kbh .wifi circle { fill: #000; }
+  /* Unlit bars: a thin dotted arc, since gray drops out on e-ink. */
+  .kbh .wifi-2 .w3, .kbh .wifi-1 .w3, .kbh .wifi-1 .w2 { stroke-width: 1.5; stroke-dasharray: 2 1.8; stroke-linecap: butt; }
+  .kbh .batt { position: relative; width: 27px; height: 14px; border: 2.5px solid #000; border-radius: 3px; margin-right: 9px; }
+  .kbh .batt::after { content: ""; position: absolute; right: -5px; top: 3px; width: 2.5px; height: 4px; background: #000; border-radius: 0 1px 1px 0; }
+  .kbh .batt-fill { position: absolute; left: 1.5px; top: 1.5px; bottom: 1.5px; background: #000; }
+</style>
+
+{% comment %}
+  The header row. full.liquid renders "screen_header" with title, device
+  (trmnl.device), cfv (the recipe's custom field values), pn: page_number,
+  pc: page_count and, optionally, as_of. pn / pc come from the bridge's data (worked out from SCREEN_ORDER). If an
+  older bridge doesn't send them, the recipe's "Page dot" and "Total pages"
+  settings are used instead. as_of is optional.
+{% endcomment %}
+{% template screen_header %}{% assign pn = pn | default: cfv.page_number | default: 1 | plus: 0 %}{% assign pc = pc | default: cfv.page_count | default: pn | plus: 0 %}{% if pc < pn %}{% assign pc = pn %}{% endif %}{% assign batt = device.percent_charged | default: 0 | round %}{% assign fill = batt | times: 20 | divided_by: 100 | round %}{% comment %} LaraPaper reports Wi-Fi as bars, 0-3. {% endcomment %}{% assign ws = device.wifi_strength | default: 3 %}{% if ws >= 3 %}{% assign wc = "wifi-3" %}{% elsif ws == 2 %}{% assign wc = "wifi-2" %}{% else %}{% assign wc = "wifi-1" %}{% endif %}
+<div class="kbh">
+  <div class="dots">{% for i in (1..pc) %}<div class="dot{% if i == pn %} on{% endif %}"></div>{% endfor %}</div>
+  <div class="hdr-title">{{ title }}</div>
+  <div class="hdr-right">
+    {% if as_of %}<span class="upd">UPDATED {{ as_of | upcase }}</span>{% endif %}
+    <svg class="wifi {{ wc }}" viewBox="0 0 21 16"><path class="w3" d="M1.6 5.6a12.6 12.6 0 0 1 17.8 0"/><path class="w2" d="M4.6 8.7a8.3 8.3 0 0 1 11.8 0"/><circle cx="10.5" cy="13.2" r="2.1"/></svg>
+    <div class="batt"><div class="batt-fill" style="width:{{ fill }}px"></div></div>
+    <span>{{ batt }}%</span>
+  </div>
+</div>
+{% endtemplate %}
+{% comment %} ==== END shared header ==== {% endcomment %}
+<style>
+  .cmx { position: fixed; top: 0; left: 0; z-index: 2147483647; width: 800px; height: 480px; overflow: hidden; background: #fff; color: #000; }
+  .cmx-body { position: absolute; top: 44px; left: 0; width: 800px; height: 436px; display: flex; }
+
+  /* Car market panel: pure black and white so it stays crisp on 1-bit e-ink (gray drops out). */
+  .cm { box-sizing: border-box; display: flex; width: 100%; height: 100%; color: #000; font-family: "Inter", "Helvetica Neue", Arial, sans-serif; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .cm * { box-sizing: border-box; }
+  .cm-mono { font-family: "KB Mono", "Courier New", monospace; }
+  .cm-label { font: 700 11px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+  .cm-vrule { flex: none; border-left: 2px solid #000; }
+
+  /* One column per model */
+  .cm-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 10px 16px 6px 16px; }
+  .cm-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+  .cm-make { font: 700 12px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.22em; }
+  .cm-model { margin-top: 3px; font-size: 40px; font-weight: 800; letter-spacing: -0.03em; line-height: 0.9; white-space: nowrap; }
+  .cm-count { text-align: right; }
+  .cm-count b { display: block; font-size: 34px; font-weight: 800; letter-spacing: -0.03em; line-height: 0.9; }
+  .cm-count span { font: 700 10px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.06em; }
+  .cm-sub { display: flex; align-items: center; gap: 6px; margin-top: 7px; padding-bottom: 7px; border-bottom: 2px solid #000; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .cm-sub .lo { font-weight: 800; }
+  .cm-tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 9px; background: #000; color: #fff; font: 700 10px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.03em; white-space: nowrap; }
+  .cm-tag.out { background: #fff; color: #000; border: 1.5px solid #000; }
+
+  /* Picture and 30-day trend */
+  .cm-media { display: flex; gap: 10px; margin-top: 8px; height: 100px; }
+  .cm-photo { flex: none; position: relative; width: 168px; height: 100px; border: 2px solid #000; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .cm-photo img { display: block; image-rendering: pixelated; }
+  .cm-photo .cap { position: absolute; left: 0; bottom: 0; max-width: 100%; background: #000; color: #fff; padding: 2px 5px; font: 700 9px/1 "KB Mono", "Courier New", monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cm-trend { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+  .cm-trend svg { display: block; margin-top: 3px; }
+  .cm-trend .row { display: flex; justify-content: space-between; font: 400 10px/1 "KB Mono", "Courier New", monospace; }
+  .cm-trend .chg { font: 700 14px/1 "KB Mono", "Courier New", monospace; }
+  .cm-trend .wait { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; text-align: center; border: 1.5px dashed #000; font-size: 11px; font-weight: 600; padding: 6px; }
+
+  /* The cheapest cars */
+  .cm-listhead { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; padding-bottom: 3px; border-bottom: 2px solid #000; }
+  .cm-car { display: grid; grid-template-columns: 74px 1fr auto; align-items: center; column-gap: 8px; height: 34px; border-bottom: 1px solid #000; }
+  .cm-car:last-child { border-bottom: none; }
+  .cm-price { font: 700 15px/1 "KB Mono", "Courier New", monospace; letter-spacing: -0.03em; white-space: nowrap; }
+  .cm-car.under .cm-price { background: #000; color: #fff; padding: 3px 4px; border-radius: 3px; text-align: center; }
+  .cm-what { min-width: 0; }
+  .cm-what .l1 { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cm-what .l2 { margin-top: 2px; font-size: 11px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cm-flags { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+
+  .cm-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 20px; }
+  .cm-alert { display: inline-flex; align-items: center; background: #000; color: #fff; font-weight: 700; font-size: 11px; padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
+</style>
+
+{% comment %} One model's column: col (from the bridge). {% endcomment %}
+{% template cm_column %}
+<div class="cm-col">
+  <div class="cm-head">
+    <div style="min-width: 0">
+      <div class="cm-make">{{ col.make }}</div>
+      <div class="cm-model">{{ col.model }}</div>
+    </div>
+    <div class="cm-count"><b>{{ col.count_s }}</b><span>FOR SALE</span></div>
+  </div>
+  <div class="cm-sub">
+    <span>From <span class="lo">{{ col.low }}</span></span>
+    {% if col.under_s != "" %}<span class="cm-tag{% if col.under_s contains '0 under' %} out{% endif %}">{{ col.under_s | upcase }}</span>{% endif %}
+    {% if col.new_count > 0 %}<span class="cm-tag out">{{ col.new_count }} NEW</span>{% endif %}
+  </div>
+
+  <div class="cm-media">
+    <div class="cm-photo">
+      {% if col.photo %}<img src="{{ col.photo.src }}" width="{{ col.photo.w }}" height="{{ col.photo.h }}" alt="">{% if col.photo_caption != "" %}<div class="cap">{{ col.photo_caption | upcase }}</div>{% endif %}
+      {% else %}{% render "cm_suv" %}{% endif %}
+    </div>
+    <div class="cm-trend">
+      <div class="cm-label" style="font-size: 10px">Lowest price · 30 days</div>
+      {% if col.trend.points %}
+        <svg width="{{ col.trend.w }}" height="{{ col.trend.h }}" viewBox="0 0 {{ col.trend.w }} {{ col.trend.h }}">
+          <polyline points="{{ col.trend.points }}" fill="none" stroke="#000" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+          <circle cx="{{ col.trend.end[0] }}" cy="{{ col.trend.end[1] }}" r="4" fill="#000"/>
+        </svg>
+        <div class="row" style="margin-top: 3px"><span>{{ col.trend.since | upcase }}</span><span>TODAY</span></div>
+        <div class="row" style="margin-top: 6px; align-items: baseline"><span class="chg">{{ col.trend.change }}</span><span>{{ col.trend.lo }}–{{ col.trend.hi }}</span></div>
+      {% else %}
+        <div class="wait" style="margin-top: 5px">The trend line fills in as the days go by ({{ col.trend.days | default: 0 }} of 30 so far)</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="cm-listhead">
+    <span class="cm-label">Cheapest</span>
+    <span class="cm-label" style="font-weight: 400">{% if col.budget != "" %}<b style="background:#000;color:#fff;padding:1px 3px;border-radius:2px">$</b> = under {{ col.budget }}{% endif %}{% if col.more > 0 %}{% if col.budget != "" %} · {% endif %}+{{ col.more }} more{% endif %}</span>
+  </div>
+  {% if col.rows == empty %}
+    <div class="cm-empty" style="padding: 10px"><div style="font-size: 18px; font-weight: 700">None for sale right now</div></div>
+  {% else %}
+  <div>
+    {% for c in col.rows %}
+    <div class="cm-car{% if c.under %} under{% endif %}">
+      <span class="cm-price">{{ c.price_s }}</span>
+      <div class="cm-what">
+        <div class="l1">{{ c.year_s }}{% if c.trim != "" %} {{ c.trim }}{% endif %}{% if c.colour != "" %} · {{ c.colour }}{% endif %}</div>
+        <div class="l2">{{ c.miles_s }}{% if c.miles_s != "" and c.place != "" %} · {% endif %}{{ c.place }}{% if c.away_s != "" %} · {{ c.away_s }}{% endif %}</div>
+      </div>
+      <div class="cm-flags">
+        {% if c.new %}<span class="cm-tag">NEW</span>{% endif %}
+        {% if c.cut != "" %}<span class="cm-tag out">▼{{ c.cut }}</span>{% endif %}
+        {% if c.cpo and c.new != true and c.cut == "" %}<span class="cm-label" style="font-size: 9px">CPO</span>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endtemplate %}
+
+{% comment %} A plain SUV side view, for when there's no picture. {% endcomment %}
+{% template cm_suv %}<svg width="150" height="72" viewBox="0 0 160 76"><path d="M6 52V42q1-8 14-10l26-3 17-15q4-3 11-3h46q8 0 13 5l13 14q12 2 13 9v13z" fill="#000"/><path d="M68 18 55 30h40V18zM100 18v12h38l-10-12z" fill="#fff"/><g stroke="#000" stroke-width="3"><circle cx="40" cy="54" r="13" fill="#fff"/><circle cx="124" cy="54" r="13" fill="#fff"/></g><circle cx="40" cy="54" r="5"/><circle cx="124" cy="54" r="5"/><path d="M0 69h160" stroke="#000" stroke-width="2" stroke-dasharray="3 4"/></svg>{% endtemplate %}
+
+{% template cm_error %}
+<div class="cm-empty">
+  <svg viewBox="0 0 24 24" width="64" height="64"><path d="M12 1.5 0.8 21.5h22.4zM10.8 8.5h2.4l-.3 7h-1.8zm1.2 8.8a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z" fill-rule="evenodd"/></svg>
+  <div style="font-size: 30px; font-weight: 700">No listings yet</div>
+  <div style="font-size: 15px; font-weight: 500; max-width: 560px">{% if error %}{{ error | truncate: 160 }}{% else %}Check that the bridges service is running and the Bridge URL is set in this recipe.{% endif %}</div>
+</div>
+{% endtemplate %}
