@@ -1,0 +1,683 @@
+"""
+Car market screen for the bridges service: used Polestar 3 and Volvo EX90 for sale.
+
+Two columns, one per model. Each shows how many are for sale, the lowest price,
+how many are under your budget, a picture (yours, or the cheapest car's own
+listing photo turned into e-ink), a 30-day trend of the lowest price, and the
+cheapest cars with year, trim, colour, miles, where they are and how far away.
+Cars first seen in the last two days are marked NEW, and a price cut shows how
+much it dropped.
+
+Data comes from the auto.dev Vehicle Listings API (US dealer listings). Its free
+plan allows 1,000 calls a month; the screen uses one call per model per refresh
+and keeps a count, so it stops calling before the month's allowance runs out.
+
+    GET /cars.json      panel data (what the recipe uses)
+
+Environment:
+    CARS_API_KEY            auto.dev API key (free account at https://www.auto.dev)
+    CARS_BRIDGE_TOKEN       shared secret LaraPaper must send (optional; listings aren't private)
+    CARS_SEARCHES           the models, comma-separated, "Make Model" and optionally ":budget".
+                            Default "Polestar 3:45000, Volvo EX90"
+    CARS_CONDITION          used (default, includes certified), cpo (certified only) or all
+    CARS_MIN_PRICE          ignore listings priced below this, default 15000 (placeholder prices)
+    CARS_ZIP, CARS_DISTANCE search near a ZIP within this many miles; empty = all of the US (default)
+    CARS_HOME_LAT/LON       where "mi away" is measured from; default WEATHER_LAT/LON
+    CARS_REFRESH_MINUTES    default 180 (minimum 60). 2 models x 8 a day = ~480 calls a month
+    CARS_MONTHLY_CALLS      stop calling auto.dev after this many calls in a month, default 900
+    CARS_NEW_HOURS          a car counts as NEW for this long after it first shows up, default 48
+    CARS_STUDIO             "on" (default): download each model's official studio side view (Polestar's
+                            and Volvo's own image servers) once and use it as the column's picture
+    CARS_PICTURES           other studio pictures to try, e.g. "volvo-ex90=https://...png"; several URLs for
+                            one model are separated by "|" and the widest side view wins; models by ";"
+    CARS_PHOTOS             "on" (default): with neither of those, use the cheapest car's listing photo
+    CARS_IMAGES_DIR         your own pictures, default /app/images/cars (cars/images on the Pi,
+                            out of git), named after the model, e.g. polestar-3.png, volvo-ex90.jpg
+    CARS_DEMO               "1" to serve made-up listings without the API
+    TZ                      IANA time zone, default America/New_York
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import io
+import json
+import logging
+import math
+import os
+import random
+import re
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import httpx
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
+from common import check_token, flag, page_info, refresh_forever, setting
+
+NAME = "cars"
+log = logging.getLogger("cars")
+
+TZ = ZoneInfo(os.getenv("TZ") or "America/New_York")
+API_KEY = setting("CARS", "API_KEY").strip()
+BRIDGE_TOKEN = setting("CARS", "BRIDGE_TOKEN")
+REFRESH_MINUTES = max(60, int(setting("CARS", "REFRESH_MINUTES", "180") or 180))
+MONTHLY_CALLS = int(setting("CARS", "MONTHLY_CALLS", "900") or 900)
+CONDITION = (setting("CARS", "CONDITION", "used") or "used").strip().lower()
+MIN_PRICE = int(setting("CARS", "MIN_PRICE", "15000") or 15000)
+ZIP = setting("CARS", "ZIP").strip()
+DISTANCE = setting("CARS", "DISTANCE").strip()
+NEW_HOURS = int(setting("CARS", "NEW_HOURS", "48") or 48)
+PHOTOS = (setting("CARS", "PHOTOS", "on") or "on").strip().lower() in ("1", "on", "true", "yes")
+STUDIO = (setting("CARS", "STUDIO", "on") or "on").strip().lower() in ("1", "on", "true", "yes")
+IMAGES_DIR = Path(setting("CARS", "IMAGES_DIR", "/app/images/cars"))
+DATA_DIR = Path(setting("CARS", "DATA_DIR", "/data/cars"))
+DEMO = flag("CARS", "DEMO")
+
+
+def _float(v: str) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+HOME = (_float(setting("CARS", "HOME_LAT") or os.getenv("WEATHER_LAT", "")),
+        _float(setting("CARS", "HOME_LON") or os.getenv("WEATHER_LON", "")))
+
+API = "https://api.auto.dev/listings"
+PAGE = 20           # the free plan's largest page
+ROWS = 6            # cars listed per column
+TREND_DAYS = 30
+PHOTO_W, PHOTO_H = 164, 96   # inside the 2 px border of the 168 x 100 box
+DROP_DAYS = 7       # how long a price cut stays marked
+
+
+# ── Settings: which models ──
+def parse_searches(raw: str) -> list[dict[str, Any]]:
+    """"Polestar 3:45000, Volvo EX90" -> [{make, model, budget, key, label}, ...] (at most 2)."""
+    out = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        name, _, budget = part.partition(":")
+        make, _, model = name.strip().partition(" ")
+        if not model:
+            log.warning("CARS_SEARCHES: %r needs a make and a model, e.g. 'Volvo EX90'", part)
+            continue
+        digits = re.sub(r"[^\d]", "", budget)
+        out.append({
+            "make": make.strip(), "model": model.strip(),
+            "budget": int(digits) if digits else None,
+            "key": re.sub(r"[^a-z0-9]+", "-", f"{make} {model}".lower()).strip("-"),
+            "label": f"{make.strip()} {model.strip()}",
+        })
+    if len(out) > 2:
+        log.warning("CARS_SEARCHES: the screen has room for two models; using the first two")
+    return out[:2]
+
+
+SEARCHES = parse_searches(setting("CARS", "SEARCHES", "Polestar 3:45000, Volvo EX90"))
+
+
+# ── Formatting ──
+def _money(n: float | int | None) -> str:
+    return f"${n:,.0f}" if n else "–"
+
+
+def _short_money(n: float | int) -> str:
+    """$1,500 -> "$1.5k", $800 -> "$800"."""
+    if n >= 1000:
+        s = f"{n / 1000:.1f}".rstrip("0").rstrip(".")
+        return f"${s}k"
+    return f"${n:,.0f}"
+
+
+def _clock(t: datetime) -> str:
+    return t.strftime("%I:%M %p").lstrip("0")
+
+
+def _miles_away(lon: float | None, lat: float | None) -> int | None:
+    if None in (lon, lat) or None in HOME:
+        return None
+    hlat, hlon = HOME
+    p1, p2 = math.radians(hlat), math.radians(lat)
+    dp, dl = p2 - p1, math.radians(lon - hlon)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return round(3958.8 * 2 * math.asin(math.sqrt(a)))
+
+
+def _get(d: dict[str, Any], *paths: str) -> Any:
+    """The first non-empty value among dotted paths, e.g. _get(x, "retailListing.miles", "vehicle.mileage")."""
+    for path in paths:
+        cur: Any = d
+        for part in path.split("."):
+            cur = cur.get(part) if isinstance(cur, dict) else None
+            if cur is None:
+                break
+        if cur not in (None, "", 0):
+            return cur
+    return None
+
+
+def _trim(raw: str | None, model: str) -> str:
+    """Tidy a trim for a narrow column: drop the model name and drivetrain words that repeat on every car."""
+    if not raw:
+        return ""
+    t = re.sub(rf"\b{re.escape(model)}\b", "", raw, flags=re.I)
+    t = re.sub(r"\b(AWD|4dr|SUV|Sport Utility|Utility|Long Range)\b", "", t, flags=re.I)
+    t = re.sub(r"\s{2,}", " ", t).strip(" -·,")
+    # "dual motor performance" -> "Dual Motor Performance"; keep codes like "B5" or "PHEV" as they are.
+    return " ".join(w if w.isupper() or any(ch.isdigit() for ch in w) else w.capitalize() for w in t.split())
+
+
+COLOURS = ("black", "white", "silver", "grey", "gray", "blue", "red", "green", "snow", "space", "thunder",
+           "magnesium", "midnight", "storm", "jupiter", "jade", "onyx", "crystal", "denim", "vapour", "sand", "mulberry")
+
+
+def _colour(raw: str | None) -> str:
+    """"Snow Metallic" -> "Snow", "Crystal White Metallic" -> "Crystal White"."""
+    if not raw:
+        return ""
+    words = [w for w in re.split(r"\s+", raw.strip()) if w.lower() not in ("metallic", "pearl", "paint", "exterior")]
+    return " ".join(words[:2]).title()
+
+
+# ── Listings ──
+def normalise(item: dict[str, Any], s: dict[str, Any]) -> dict[str, Any] | None:
+    """One auto.dev listing -> the fields the screen uses, or None if it isn't a usable listing."""
+    vin = _get(item, "vehicle.vin", "vin")
+    price = _get(item, "retailListing.price")
+    if not vin or not price or price < MIN_PRICE:
+        return None
+    loc = item.get("location") if isinstance(item.get("location"), list) else [None, None]
+    lon, lat = (loc + [None, None])[:2]
+    city, state = _get(item, "retailListing.city") or "", _get(item, "retailListing.state") or ""
+    return {
+        "vin": str(vin).upper(),
+        "price": int(price),
+        "year": _get(item, "vehicle.year"),
+        "trim": _trim(_get(item, "vehicle.trim", "vehicle.style"), s["model"]),
+        "colour": _colour(_get(item, "vehicle.exteriorColor", "retailListing.exteriorColor", "vehicle.color")),
+        "miles": _get(item, "retailListing.miles", "retailListing.mileage", "vehicle.mileage", "vehicle.miles"),
+        "cpo": bool(_get(item, "retailListing.cpo")),
+        "place": ", ".join(p for p in (str(city).title(), state) if p),
+        "away": _miles_away(lon, lat),
+        "dealer": _get(item, "retailListing.dealer") or "",
+        "photo_url": _get(item, "retailListing.primaryImage"),
+    }
+
+
+class Memory:
+    """What the screen remembers between refreshes, in /data/cars/state.json:
+    each car's first-seen time and price history, the lowest price each day, and
+    this month's API calls."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.data: dict[str, Any] = {"month": "", "calls": 0, "cars": {}, "lows": {}}
+        try:
+            self.data.update(json.loads(path.read_text()))
+        except FileNotFoundError:
+            pass
+        except Exception as err:
+            log.warning("Could not read %s (%s); starting fresh", path, err)
+
+    def save(self) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.data))
+            tmp.replace(self.path)
+        except Exception as err:
+            log.warning("Could not save %s: %s", self.path, err)
+
+    # API allowance
+    def calls_left(self, now: datetime) -> int:
+        month = now.strftime("%Y-%m")
+        if self.data.get("month") != month:
+            self.data["month"], self.data["calls"] = month, 0
+        return MONTHLY_CALLS - int(self.data.get("calls", 0))
+
+    def count_call(self) -> None:
+        self.data["calls"] = int(self.data.get("calls", 0)) + 1
+
+    # Cars: NEW and price cuts
+    def note(self, key: str, cars: list[dict[str, Any]], now: datetime) -> None:
+        store = self.data["cars"].setdefault(key, {})
+        first_run = not store
+        ts = now.isoformat()
+        for c in cars:
+            seen = store.get(c["vin"])
+            if not seen:
+                # On the very first refresh everything is "new"; mark none of it.
+                seen = store[c["vin"]] = {"first": "" if first_run else ts, "price": c["price"]}
+            elif c["price"] < seen["price"]:
+                seen.update(was=seen["price"], cut_at=ts, price=c["price"])
+            elif c["price"] > seen["price"]:
+                seen.update(price=c["price"], was=None, cut_at=None)
+            seen["last"] = ts
+            first = datetime.fromisoformat(seen["first"]) if seen.get("first") else None
+            c["new"] = bool(first and now - first < timedelta(hours=NEW_HOURS))
+            cut_at = datetime.fromisoformat(seen["cut_at"]) if seen.get("cut_at") else None
+            c["cut"] = _short_money(seen["was"] - c["price"]) if cut_at and seen.get("was") and now - cut_at < timedelta(days=DROP_DAYS) else ""
+        # Forget cars not seen for 60 days.
+        cutoff = now - timedelta(days=60)
+        for vin in [v for v, s in store.items() if s.get("last") and datetime.fromisoformat(s["last"]) < cutoff]:
+            del store[vin]
+
+    def note_low(self, key: str, low: int, now: datetime) -> None:
+        lows = self.data["lows"].setdefault(key, {})
+        day = now.date().isoformat()
+        lows[day] = min(low, lows.get(day, low))
+        for d in sorted(lows)[:-90]:
+            del lows[d]
+
+    def trend(self, key: str, now: datetime) -> dict[str, Any] | None:
+        """The lowest price per day over the last 30 days as a polyline for the recipe."""
+        lows = self.data["lows"].get(key, {})
+        start = (now - timedelta(days=TREND_DAYS - 1)).date()
+        pts = sorted((datetime.fromisoformat(d).date(), p) for d, p in lows.items() if datetime.fromisoformat(d).date() >= start)
+        if len(pts) < 2:
+            return {"days": len(pts)}
+        W, H, PAD = 196, 52, 4
+        lo, hi = min(p for _, p in pts), max(p for _, p in pts)
+        span = max(hi - lo, 1)
+        def xy(d, p):
+            x = PAD + (d - start).days / (TREND_DAYS - 1) * (W - 2 * PAD)
+            y = PAD + (hi - p) / span * (H - 2 * PAD) if hi != lo else H / 2
+            return f"{x:.1f},{y:.1f}"
+        first, last = pts[0][1], pts[-1][1]
+        change = last - first
+        return {
+            "days": len(pts), "w": W, "h": H,
+            "points": " ".join(xy(d, p) for d, p in pts),
+            "end": xy(*pts[-1]).split(","),
+            "hi": _short_money(hi), "lo": _short_money(lo),
+            "change": ("▼ " if change < 0 else "▲ " if change > 0 else "") + (_short_money(abs(change)) if change else "No change"),
+            "since": f"{pts[0][0]:%b} {pts[0][0].day}",
+        }
+
+
+# ── Pictures ──
+# The makers' own studio renders, on transparent backgrounds. Polestar's image server has six angles
+# of each car (0-5); the bridge tries them all and keeps the side view (the widest outline). Volvo's
+# media site names its side view outright.
+_P3 = "https://car-images.polestar.com/359/2025/summary-uncrop/EE/70700/_/RP0000/31/001150/_/_/XPFWHE/1/000179/default/{n}.png?q=80&w=1600"
+STUDIO_DEFAULTS: dict[str, list[str]] = {
+    "polestar-3": [_P3.format(n=n) for n in range(6)],
+    "volvo-ex90": [
+        "https://wizz.volvocars.com/images/2027/536/exterior/studioProportional/left/transparent_exterior-studioProportional-left_1CB49AC8EA5D4E1C7C26330E61F6F7251DF5D979.png?client=pdps&w=1920",
+        "https://www.volvocars.com/images/cs/v3/assets/blt28ab7201175197d7/blt808d83c99bb864c2/69a5aa94618f16f038288422/exterior-studio-proportional-side-left_2.png?branch=prod_alias&quality=85&format=png&h=1080&iar=0&w=1920",
+    ],
+}
+
+
+def _studio_urls(key: str) -> list[str]:
+    extra: dict[str, list[str]] = {}
+    for part in setting("CARS", "PICTURES").split(";"):
+        k, _, urls = part.partition("=")
+        if k.strip() and urls.strip():
+            extra[k.strip().lower()] = [u.strip() for u in urls.split("|") if u.strip()]
+    return extra.get(key) or STUDIO_DEFAULTS.get(key, [])
+
+
+def _outline_box(im: Any) -> tuple[Any, tuple[int, int, int, int] | None]:
+    """The picture as RGBA and the box around the car: its opaque pixels, or failing that its non-white ones."""
+    from PIL import Image
+
+    im = im.convert("RGBA")
+    alpha = im.getchannel("A")
+    if alpha.getextrema()[0] < 250:
+        return im, alpha.point(lambda v: 255 if v > 40 else 0).getbbox()
+    gray = im.convert("L")
+    return im, gray.point(lambda v: 255 if v < 245 else 0).getbbox()
+
+
+def side_view_score(raw: bytes) -> float:
+    """How wide the car is for its height. A side view is the widest (about 3:1); front three-quarter
+    views are about 2:1, straight-on and top-down views narrower."""
+    from PIL import Image
+
+    _, box = _outline_box(Image.open(io.BytesIO(raw)))
+    if not box:
+        return 0.0
+    return (box[2] - box[0]) / max(1, box[3] - box[1])
+
+
+def eink_cutout(raw: bytes, w: int = PHOTO_W, h: int = PHOTO_H) -> str:
+    """A car on a transparent (or white) background: trimmed, fitted whole, dithered, and given a black
+    outline so a white or silver car still stands out from the white screen."""
+    from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps
+
+    im, box = _outline_box(ImageOps.exif_transpose(Image.open(io.BytesIO(raw))))
+    if box:
+        im = im.crop(box)
+    scale = min((w - 16) / im.width, (h - 12) / im.height)
+    im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), Image.Resampling.LANCZOS)
+    mask = im.getchannel("A").point(lambda v: 255 if v > 110 else 0)
+    flat = Image.new("RGBA", im.size, (255, 255, 255, 255))
+    flat.alpha_composite(im)
+    gray = ImageOps.autocontrast(flat.convert("L"), cutoff=1)
+    gray = ImageEnhance.Contrast(gray).enhance(1.35)
+    body = gray.convert("1").convert("L")                       # Floyd–Steinberg dithering
+    body = ImageChops.lighter(body, ImageChops.invert(mask))    # nothing outside the car
+    edge = ImageChops.subtract(mask.filter(ImageFilter.MaxFilter(5)), mask)  # a 2 px ring around it
+    body = ImageChops.darker(body, ImageChops.invert(edge))
+    canvas = Image.new("L", (w, h), 255)
+    # Sit the car on the bottom of the box, like the other pictures, with a little room to spare.
+    canvas.paste(body, ((w - body.width) // 2, h - body.height - 6 if body.height < h - 8 else (h - body.height) // 2))
+    bw = canvas.point(lambda v: 255 if v > 127 else 0).convert("1")
+    buf = io.BytesIO()
+    bw.save(buf, format="PNG", optimize=True)
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+_studio_failed: dict[str, datetime] = {}
+
+
+async def studio_picture(client: httpx.AsyncClient | None, key: str) -> str:
+    """The model's studio side view as e-ink, downloaded and converted once, then kept in /data/cars/pictures."""
+    urls = _studio_urls(key)
+    if not (STUDIO and urls):
+        return ""
+    import hashlib
+
+    tag = hashlib.sha1("\n".join(urls).encode()).hexdigest()[:10]
+    path = DATA_DIR / "pictures" / f"{key}-{tag}.txt"
+    ck = f"studio:{path}"
+    if ck in _photo_cache:
+        return _photo_cache[ck]
+    if path.exists():
+        _photo_cache[ck] = path.read_text()
+        return _photo_cache[ck]
+    if not client:
+        return ""
+    failed = _studio_failed.get(key)
+    if failed and datetime.now(TZ) - failed < timedelta(hours=12):
+        return ""
+    best: tuple[float, bytes, str] | None = None
+    accept = {"Accept": "image/png,image/webp;q=0.9,image/jpeg;q=0.8,*/*;q=0.5"}
+    for url in urls:
+        try:
+            r = await client.get(url, timeout=30, headers=accept)
+            r.raise_for_status()
+            score = await asyncio.to_thread(side_view_score, r.content)
+            log.info("Studio picture %s: %s (width %.2f x height)", key, url.split("?")[0][-40:], score)
+            if not best or score > best[0]:
+                best = (score, r.content, url)
+        except Exception as err:
+            log.info("Studio picture %s: could not use %s (%s)", key, url.split("?")[0][-40:], err)
+    if not best or best[0] < 1.6:
+        log.warning("No usable studio picture for %s; trying again in 12 hours", key)
+        _studio_failed[key] = datetime.now(TZ)
+        return ""
+    src = await asyncio.to_thread(eink_cutout, best[1])
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for old in path.parent.glob(f"{key}-*.txt"):
+            old.unlink()
+        path.write_text(src)
+    except Exception as err:
+        log.warning("Could not save %s: %s", path, err)
+    log.info("Using studio picture for %s: %s", key, best[2].split("?")[0])
+    _photo_cache[ck] = src
+    return src
+_photo_cache: dict[str, str] = {}
+IMG_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
+
+
+def _own_picture(key: str) -> Path | None:
+    if not IMAGES_DIR.is_dir():
+        return None
+    for f in IMAGES_DIR.iterdir():
+        if f.is_file() and f.stem.lower() == key and f.suffix.lower() in IMG_EXTS:
+            return f
+    return None
+
+
+def eink_photo(raw: bytes, w: int = PHOTO_W, h: int = PHOTO_H, own: bool = False) -> str:
+    """Fill a w x h box (cropping the edges) and dither to pure black and white.
+    Your own pictures (usually a car on white) are fitted whole instead of cropped."""
+    from PIL import Image, ImageEnhance, ImageOps
+
+    im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGBA")
+    flat = Image.new("RGBA", im.size, (255, 255, 255, 255))
+    flat.alpha_composite(im)
+    gray = flat.convert("L")
+    if own:
+        bbox = gray.point(lambda v: 255 if v < 245 else 0).getbbox()
+        if bbox:
+            gray = gray.crop(bbox)
+        gray = ImageOps.contain(gray, (w, h), Image.Resampling.LANCZOS)
+        canvas = Image.new("L", (w, h), 255)
+        canvas.paste(gray, ((w - gray.width) // 2, (h - gray.height) // 2))
+        gray = canvas
+    else:
+        # Dealer photos: crop a little to lose lot clutter at the edges, then lift the contrast.
+        gray = ImageOps.fit(gray, (w, h), Image.Resampling.LANCZOS, centering=(0.5, 0.55))
+        gray = ImageOps.autocontrast(gray, cutoff=2)
+        gray = ImageEnhance.Contrast(gray).enhance(1.25)
+    bw = gray.convert("1")  # Floyd–Steinberg dithering
+    buf = io.BytesIO()
+    bw.save(buf, format="PNG", optimize=True)
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+async def picture(client: httpx.AsyncClient | None, s: dict[str, Any], cheapest: dict[str, Any] | None) -> dict[str, Any] | None:
+    own = _own_picture(s["key"])
+    if own:
+        ck = f"own:{own}:{own.stat().st_mtime}"
+        if ck not in _photo_cache:
+            try:
+                _photo_cache[ck] = await asyncio.to_thread(eink_cutout, own.read_bytes())
+            except Exception as err:
+                log.warning("Could not load %s: %s", own, err)
+                _photo_cache[ck] = ""
+        return {"src": _photo_cache[ck], "w": PHOTO_W, "h": PHOTO_H, "own": True} if _photo_cache[ck] else None
+    studio = await studio_picture(client, s["key"])
+    if studio:
+        return {"src": studio, "w": PHOTO_W, "h": PHOTO_H, "own": True}
+    if not (PHOTOS and client and cheapest and cheapest.get("photo_url")):
+        return None
+    url = cheapest["photo_url"]
+    if url not in _photo_cache:
+        try:
+            r = await client.get(url, timeout=20)
+            r.raise_for_status()
+            _photo_cache[url] = await asyncio.to_thread(eink_photo, r.content)
+        except Exception as err:
+            log.info("No photo for %s (%s)", cheapest["vin"], err)
+            _photo_cache[url] = ""
+        listing_urls = [k for k in _photo_cache if not k.startswith(("own:", "studio:"))]
+        for k in listing_urls[:-30]:
+            _photo_cache.pop(k, None)
+    return {"src": _photo_cache[url], "w": PHOTO_W, "h": PHOTO_H, "own": False} if _photo_cache[url] else None
+
+
+# ── Building a column ──
+def build_column(s: dict[str, Any], cars: list[dict[str, Any]], total: int | None, mem: Memory, now: datetime,
+                 pic: dict[str, Any] | None) -> dict[str, Any]:
+    cars = sorted(cars, key=lambda c: c["price"])
+    budget = s["budget"]
+    for c in cars:
+        c["under"] = bool(budget and c["price"] <= budget)
+        c["price_s"] = _money(c["price"])
+        m = c.get("miles")
+        c["miles_s"] = f"{int(m):,} mi" if isinstance(m, (int, float)) and m else ""
+        c["year_s"] = f"’{str(c['year'])[-2:]}" if c.get("year") else ""
+        c["away_s"] = f"{c['away']:,} mi away" if c.get("away") is not None else ""
+        c.pop("photo_url", None)
+    under = sum(1 for c in cars if c["under"])
+    count = total if total is not None else len(cars)
+    fresh = sum(1 for c in cars if c.get("new"))
+    if budget:
+        # Only the cheapest 20 are fetched, so "under budget" is exact unless all 20 are under it.
+        under_s = f"{under}{'+' if under == len(cars) == PAGE else ''} under {_short_money(budget)}"
+    else:
+        under_s = ""
+    return {
+        "key": s["key"], "make": s["make"].upper(), "model": s["model"].upper(), "label": s["label"],
+        "count": count, "count_s": f"{count:,}",
+        "low": _money(cars[0]["price"]) if cars else "–",
+        "budget": _short_money(budget) if budget else "",
+        "under_s": under_s, "new_count": fresh,
+        "rows": cars[:ROWS], "more": max(0, count - ROWS),
+        "trend": mem.trend(s["key"], now),
+        "photo": pic,
+        "photo_caption": (f"Cheapest · {cars[0]['place']}" if cars and pic and not pic.get("own") and cars[0].get("place") else ""),
+    }
+
+
+# ── Demo data ──
+DEMO_POOL = {
+    "polestar-3": dict(years=(2024, 2025), trims=["Long Range Dual Motor", "Long range Dual motor Performance", "Long Range Single Motor"],
+                       colours=["Snow", "Thunder", "Magnesium", "Space", "Jupiter", "Storm"], base=(41500, 62000)),
+    "volvo-ex90": dict(years=(2025, 2026), trims=["Twin Motor Plus", "Twin Motor Ultra", "Twin Motor Performance Ultra"],
+                       colours=["Crystal White", "Onyx Black", "Denim Blue", "Vapour Grey", "Sand Dune", "Silver Dawn"], base=(54000, 82000)),
+}
+DEMO_PLACES = [("Princeton, NJ", 40.35, -74.66), ("Tysons, VA", 38.92, -77.22), ("Portland, OR", 45.52, -122.68),
+               ("Rockville, MD", 39.08, -77.15), ("Ramsey, NJ", 41.06, -74.14), ("Raleigh, NC", 35.78, -78.64),
+               ("Philadelphia, PA", 39.95, -75.17), ("Austin, TX", 30.27, -97.74), ("Danbury, CT", 41.39, -73.45)]
+
+
+def _demo(s: dict[str, Any], mem: Memory, now: datetime) -> tuple[list[dict[str, Any]], int]:
+    pool = DEMO_POOL.get(s["key"], DEMO_POOL["polestar-3"])
+    rng = random.Random(s["key"])
+    cars = []
+    for i in range(PAGE):
+        place, lat, lon = rng.choice(DEMO_PLACES)
+        cars.append({
+            "vin": f"DEMO{s['key'][:3].upper()}{i:09d}", "price": round(rng.uniform(*pool["base"]) / 100) * 100 - 9,
+            "year": rng.randint(*pool["years"]), "trim": _trim(rng.choice(pool["trims"]), s["model"]), "colour": rng.choice(pool["colours"]),
+            "miles": rng.choice([196, 461, 1037, 2436, 4820, 7922, 11982, 15400]), "cpo": rng.random() < 0.4,
+            "place": place, "away": _miles_away(lon, lat), "dealer": "", "photo_url": None,
+        })
+    cars.sort(key=lambda c: c["price"])
+    # A believable month of daily lows, ending at today's.
+    if not mem.data["lows"].get(s["key"]):
+        low = cars[0]["price"]
+        drift = rng.uniform(2500, 5000)
+        for d in range(TREND_DAYS - 1, 0, -1):
+            day = (now - timedelta(days=d)).date().isoformat()
+            mem.data["lows"].setdefault(s["key"], {})[day] = int(low + drift * d / TREND_DAYS + rng.uniform(-600, 600))
+    return cars, rng.randint(28, 140)
+
+
+def _demo_flags(cars: list[dict[str, Any]]) -> None:
+    """Show off the NEW and price-cut markers in demo mode."""
+    cars = sorted(cars, key=lambda c: c["price"])
+    if len(cars) > 3:
+        cars[1]["new"] = True
+        cars[3]["cut"] = "$1.5k"
+
+
+# ── Live data ──
+class Source:
+    def __init__(self) -> None:
+        self.panel: dict[str, Any] | None = None
+        self.error: str | None = None
+        self.last_ok: datetime | None = None
+        self.mem = Memory(DATA_DIR / ("demo.json" if DEMO else "state.json"))
+
+    def _params(self, s: dict[str, Any]) -> dict[str, Any]:
+        p: dict[str, Any] = {
+            "vehicle.make": s["make"], "vehicle.model": s["model"],
+            "retailListing.price": f"{MIN_PRICE}-500000",
+            "sort": "price.asc", "limit": PAGE, "includes": "total",
+        }
+        if CONDITION == "cpo":
+            p["retailListing.cpo"] = "true"
+        elif CONDITION != "all":
+            p["retailListing.used"] = "true"
+        if ZIP:
+            p["zip"] = ZIP
+            if DISTANCE:
+                p["distance"] = DISTANCE
+        return p
+
+    async def refresh(self) -> None:
+        now = datetime.now(TZ)
+        if not SEARCHES:
+            raise RuntimeError("CARS_SEARCHES has no models")
+        if not DEMO and not API_KEY:
+            raise RuntimeError("Set CARS_API_KEY in larapaper/.env (a free key from auto.dev)")
+        if not DEMO and self.mem.calls_left(now) < len(SEARCHES):
+            msg = f"Used this month's {MONTHLY_CALLS} auto.dev calls; resumes on the 1st"
+            if self.panel:
+                self.error = msg
+                log.warning(msg)
+                return
+            raise RuntimeError(msg)
+
+        columns = []
+        headers = {"User-Agent": "reterminal-e1001 (personal e-paper display)", "Accept": "application/json"}
+        async with httpx.AsyncClient(timeout=30, headers=headers, follow_redirects=True) as client:
+            for s in SEARCHES:
+                if DEMO:
+                    cars, total = _demo(s, self.mem, now)
+                else:
+                    r = await client.get(API, params=self._params(s), headers={"Authorization": f"Bearer {API_KEY}"})
+                    self.mem.count_call()
+                    if r.status_code in (401, 403):
+                        raise RuntimeError(f"auto.dev refused the API key ({r.status_code}); check CARS_API_KEY")
+                    r.raise_for_status()
+                    body = r.json()
+                    items = body.get("data") or []
+                    cars = [c for c in (normalise(i, s) for i in items) if c]
+                    total = body.get("total") if isinstance(body.get("total"), int) else None
+                    if not items:
+                        log.info("%s: no listings. If that seems wrong, check how auto.dev names the model "
+                                 "(CARS_SEARCHES uses \"Make Model\").", s["label"])
+                    elif items and not cars:
+                        log.info("%s: %d listings, none usable; first one's keys: %s", s["label"], len(items), sorted(items[0]))
+                self.mem.note(s["key"], cars, now)
+                if DEMO:
+                    _demo_flags(cars)
+                if cars:
+                    self.mem.note_low(s["key"], min(c["price"] for c in cars), now)
+                pic = await picture(client, s, min(cars, key=lambda c: c["price"]) if cars else None)
+                columns.append(build_column(s, cars, total, self.mem, now, pic))
+                log.info("Refreshed %s: %s for sale, lowest %s", s["label"], columns[-1]["count_s"], columns[-1]["low"])
+        self.mem.save()
+        left = self.mem.calls_left(now)
+        self.panel = {"ok": True, "demo": DEMO, "as_of": _clock(now), "columns": columns,
+                      "condition": {"cpo": "Certified", "all": "New & used"}.get(CONDITION, "Used"),
+                      "where": f"within {DISTANCE} mi of {ZIP}" if ZIP and DISTANCE else f"near {ZIP}" if ZIP else "US-wide",
+                      "calls_left": left}
+        self.error, self.last_ok = None, now
+
+
+source = Source()
+router = APIRouter()
+
+
+def start() -> list:
+    return [refresh_forever(source, REFRESH_MINUTES, log)]
+
+
+def health() -> dict[str, Any]:
+    return {
+        "ok": source.error is None and source.panel is not None,
+        "demo": DEMO,
+        "models": [s["label"] for s in SEARCHES],
+        "calls_this_month": source.mem.data.get("calls", 0),
+        "last_ok": source.last_ok.isoformat() if source.last_ok else None,
+        "error": source.error,
+    }
+
+
+@router.get("/cars.json")
+async def cars_json(request: Request) -> JSONResponse:
+    check_token(request, BRIDGE_TOKEN)
+    if source.panel:
+        out = dict(source.panel)
+        if source.error:
+            out["warning"] = source.error
+        return JSONResponse({**out, **page_info(NAME)})
+    return JSONResponse({"ok": False, "error": source.error or "Starting up…", **page_info(NAME)})

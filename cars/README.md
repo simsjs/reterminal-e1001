@@ -1,0 +1,80 @@
+# Car market screen
+
+A full-screen LaraPaper recipe for the E1001 that watches the used market for the **Polestar 3** and the **Volvo EX90**, side by side. It has the same header row as the other screens: page dots, **CAR MARKET**, the update time, Wi-Fi and battery.
+
+![Car market screen](preview/full.png)
+
+Each model gets a column with:
+
+- **How many are for sale** and the **lowest price**, with a tag for how many are under your budget (the Polestar 3's is $45k; set your own in `CARS_SEARCHES`).
+- **A picture of the car:** Polestar's and Volvo's own studio side views, turned into black and white with an outline so the car stands out whatever its colour. The bridge downloads them once and keeps them in the `cars` volume; they stay out of git.
+- **The lowest price over the last 30 days** as a line, with how much it has moved. It fills in a day at a time, starting the day you turn the screen on.
+- **The six cheapest cars:** price, year, trim, colour, miles, where it is and how far from home. Prices under your budget are printed white on black. **NEW** marks a car that showed up in the last two days, and **▼$1.5k** marks a price cut in the last week. **CPO** means certified pre-owned.
+
+The preview uses made-up listings and a plain drawing in place of the studio pictures.
+
+## How it works
+
+The screen is one part of the `bridges` service (`bridges/cars.py`, which LaraPaper reaches as `cars-bridge`). Every 3 hours it asks the [auto.dev Vehicle Listings API](https://www.auto.dev/listings) for the 20 cheapest used cars of each model across the US, which covers listings from US dealers. It remembers what it has seen (in the `cars` Docker volume) to spot new cars and price cuts, and the lowest price each day for the trend line.
+
+auto.dev's free plan allows 1,000 calls a month. The screen uses one call per model per refresh, about 480 a month at the defaults. It counts its calls and stops at 900 a month, keeping the last listings on screen until the 1st.
+
+The listings don't say which packs a car has (Plus, Pilot and so on), so check the listing itself before you get excited.
+
+## Setup on the Pi
+
+1. **Get a free auto.dev API key.** Sign up at [auto.dev](https://www.auto.dev), then in the dashboard go to **API Keys → Create New Key**.
+
+2. **Pull and update `.env`.**
+
+   ```bash
+   cd ~/reterminal-e1001 && git pull
+   cd larapaper
+   nano .env   # add the "Car market screen" block from .env.example
+   ```
+
+   - `CARS_API_KEY`: the key from step 1.
+   - Add `cars` to `SCREEN_ORDER` where you want its dot, e.g. `SCREEN_ORDER=week,polestar,energy,fitness,weather,football,cars`.
+   - `CARS_BRIDGE_TOKEN` is optional. Listings aren't private, so you can leave it empty.
+   - For a first look without a key, set `CARS_DEMO=1`.
+
+3. **Restart the services.**
+
+   ```bash
+   docker compose up -d --build
+   docker compose logs -f bridges   # look for "cars: Refreshed Polestar 3: ... for sale, lowest $..."
+   ```
+
+4. **Import the recipe in LaraPaper.** Go to Plugins → Add Recipe → Import Recipe Archive and upload `cars/cars-recipe.zip` (download it from GitHub). In its settings, the **Bridge URL** is `http://cars-bridge:8765`; leave the rest as they are.
+
+5. **Add it to a playlist.** On the E1001's device page, add *Car Market* to the **Day** playlist with the other screens.
+
+## Extras
+
+- **Raw panel data:** `http://localhost:4575/cars.json`
+- **Status, and this month's API calls:** `http://localhost:4575/health`
+- **Your own pictures:** see [`images/README.md`](images/README.md). A picture of your own wins over the studio one.
+- **Which studio picture was used:** `docker compose logs bridges | grep "Studio picture"`. Polestar's server has six angles of the car; the bridge tries them all and keeps the widest outline, which is the side view.
+
+## Settings (`larapaper/.env`)
+
+| Variable | Default | |
+| --- | --- | --- |
+| `CARS_SEARCHES` | `Polestar 3:45000, Volvo EX90` | The two models, left then right, each "Make Model" with an optional `:budget` |
+| `CARS_CONDITION` | `used` | `used` (includes certified), `cpo` (certified only) or `all` (new too) |
+| `CARS_ZIP`, `CARS_DISTANCE` | (empty) | Search near a ZIP within this many miles. Empty means the whole US |
+| `CARS_MIN_PRICE` | 15000 | Ignore listings priced below this (dealers' placeholder prices) |
+| `CARS_REFRESH_MINUTES` | 180 | How often to check (at least 60). Shorter uses more of the free allowance |
+| `CARS_MONTHLY_CALLS` | 900 | Stop calling auto.dev after this many calls in a month |
+| `CARS_NEW_HOURS` | 48 | How long a new listing is marked **NEW** |
+| `CARS_STUDIO` | `on` | `off` to skip the makers' studio pictures |
+| `CARS_PICTURES` | (empty) | Other studio pictures to try, e.g. `volvo-ex90=https://...png`. Several for one model go with `\|` between them (the widest side view wins), models with `;` |
+| `CARS_PHOTOS` | `on` | With no studio picture, use the cheapest car's listing photo; `off` to skip it |
+| `CARS_DEMO` | 0 | `1` shows made-up listings |
+
+"mi away" is measured from `WEATHER_LAT` / `WEATHER_LON`; set `CARS_HOME_LAT` / `CARS_HOME_LON` to measure from somewhere else.
+
+## Notes
+
+- If a column says **None for sale** when you know there are some, auto.dev may name the model differently. The bridge log says so; try e.g. `Polestar Polestar 3` in `CARS_SEARCHES`.
+- With a budget, the "under" count is exact unless all 20 cheapest cars are under it, in which case it shows "20+".

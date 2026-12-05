@@ -1,0 +1,18 @@
+<div class="view view--full">
+  <div class="cmx">
+  {% render "screen_header", title: "CAR MARKET", device: trmnl.device, cfv: trmnl.plugin_settings.custom_fields_values, pn: page_number, pc: page_count, as_of: as_of %}
+  <div class="cmx-body">
+    <div class="cm">
+    {% if ok != true or columns == empty %}
+      {% render "cm_error", error: error %}
+    {% else %}
+      {% for col in columns %}
+        {% unless forloop.first %}<div class="cm-vrule"></div>{% endunless %}
+        {% render "cm_column", col: col %}
+      {% endfor %}
+    {% endif %}
+    </div>
+    {% if warning %}<div class="cm-alert" style="position: absolute; right: 12px; bottom: 6px">{{ warning | truncate: 70 }}</div>{% endif %}
+  </div>
+  </div>
+</div>

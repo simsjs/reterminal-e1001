@@ -17,7 +17,7 @@ A set of glanceable, black-and-white screens for a [Seeed reTerminal E1001](http
 
 **On your phone:** the [screen viewer](viewer/README.md) shows the latest picture of every screen, any time, at `http://<pi-ip>:4574`.
 
-Each screen has its own folder with a short README: [`polestar/`](polestar/README.md), [`dominion/`](dominion/README.md), [`strava/`](strava/README.md), [`weather/`](weather/README.md) and [`football/`](football/README.md). This Week lives in [`kitchen-board/`](kitchen-board/).
+Each screen has its own folder with a short README: [`polestar/`](polestar/README.md), [`dominion/`](dominion/README.md), [`strava/`](strava/README.md), [`weather/`](weather/README.md) [`football/`](football/README.md) and [`cars/`](cars/README.md). This Week lives in [`kitchen-board/`](kitchen-board/).
 
 ## Previews
 

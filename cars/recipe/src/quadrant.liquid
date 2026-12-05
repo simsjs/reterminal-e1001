@@ -1,0 +1,16 @@
+<div class="view view--quadrant">
+  <div class="layout" style="padding: 0">
+    <div class="cm" style="flex-direction: column; justify-content: center; gap: 8px; padding: 8px 16px">
+    {% if ok != true %}
+      <div class="cm-empty"><div style="font-size: 22px; font-weight: 700">No listings</div></div>
+    {% else %}
+      {% for col in columns %}
+        <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px">
+          <span class="cm-make">{{ col.make }} {{ col.model }}</span>
+          <span style="font-size: 22px; font-weight: 800">{{ col.low }}</span>
+        </div>
+      {% endfor %}
+    {% endif %}
+    </div>
+  </div>
+</div>

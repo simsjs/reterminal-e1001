@@ -69,12 +69,14 @@ services:
           - polestar-bridge
           - dominion-bridge
           - football-bridge
+          - cars-bridge
     ports:
       - "${LOCAL_BIND:-127.0.0.1}:4569:8765"   # Polestar car images page, from the Pi only: http://localhost:4569/images?token=<POLESTAR_BRIDGE_TOKEN>
       - "${LOCAL_BIND:-127.0.0.1}:4570:8765"   # home energy raw data, from the Pi only: http://localhost:4570/dominion.json?token=<DOMINION_BRIDGE_TOKEN>
       - "${LOCAL_BIND:-127.0.0.1}:4571:8765"   # fitness raw data, from the Pi only: http://localhost:4571/fitness.json?token=<STRAVA_BRIDGE_TOKEN>
       - "${LOCAL_BIND:-127.0.0.1}:4572:8765"   # weather raw data, from the Pi only: http://localhost:4572/weather.json
       - "${LOCAL_BIND:-127.0.0.1}:4573:8765"   # Premier League raw data, from the Pi only: http://localhost:4573/football.json
+      - "${LOCAL_BIND:-127.0.0.1}:4575:8765"   # car market raw data, from the Pi only: http://localhost:4575/cars.json
     environment:
       - TZ=${TZ:-America/New_York}
       - SCREEN_ORDER=${SCREEN_ORDER:-week,polestar,energy,fitness,weather,football}   # page dots, see README
@@ -98,6 +100,21 @@ services:
       - FOOTBALL_WORDMARK_HEIGHT=${FOOTBALL_WORDMARK_HEIGHT:-40}
       - FOOTBALL_LION_HEIGHT=${FOOTBALL_LION_HEIGHT:-30}
       - FOOTBALL_DEMO=${FOOTBALL_DEMO:-0}
+      # Car market screen (used Polestar 3 and Volvo EX90 listings from auto.dev)
+      - CARS_API_KEY=${CARS_API_KEY:-}
+      - CARS_BRIDGE_TOKEN=${CARS_BRIDGE_TOKEN:-}
+      - CARS_SEARCHES=${CARS_SEARCHES:-Polestar 3:45000, Volvo EX90}
+      - CARS_CONDITION=${CARS_CONDITION:-used}
+      - CARS_MIN_PRICE=${CARS_MIN_PRICE:-15000}
+      - CARS_ZIP=${CARS_ZIP:-}
+      - CARS_DISTANCE=${CARS_DISTANCE:-}
+      - CARS_REFRESH_MINUTES=${CARS_REFRESH_MINUTES:-180}
+      - CARS_MONTHLY_CALLS=${CARS_MONTHLY_CALLS:-900}
+      - CARS_NEW_HOURS=${CARS_NEW_HOURS:-48}
+      - CARS_STUDIO=${CARS_STUDIO:-on}
+      - CARS_PICTURES=${CARS_PICTURES:-}
+      - CARS_PHOTOS=${CARS_PHOTOS:-on}
+      - CARS_DEMO=${CARS_DEMO:-0}
       # Fitness screen (Strava)
       - STRAVA_BRIDGE_TOKEN=${STRAVA_BRIDGE_TOKEN:-}
       - STRAVA_CLIENT_ID=${STRAVA_CLIENT_ID:-}
@@ -141,6 +158,9 @@ services:
       - ../dominion/images:/app/images/dominion:ro
       # Your own club crest pictures for the Premier League screen (not in git).
       - ../football/images:/app/images/football:ro
+      # Car market: your own model pictures (not in git) and what the screen remembers (new cars, price cuts, the trend).
+      - ../cars/images:/app/images/cars:ro
+      - cars:/data/cars
 
   # The screens on your phone: the latest picture of each screen in the playlist.
   # Read-only: it never re-renders a screen or moves the rotation on. Open to the
@@ -171,3 +191,4 @@ volumes:
   dominion:
   strava:
   polestar:
+  cars:

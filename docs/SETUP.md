@@ -8,8 +8,9 @@ Screens for a Seeed reTerminal E1001 running TRMNL firmware, served by
 screen (This Week), a Polestar status screen (see [`polestar/`](../polestar/README.md)), a
 home energy screen for Dominion Energy (see [`dominion/`](../dominion/README.md)), a
 fitness screen from Strava (see [`strava/`](../strava/README.md)), a weather screen
-(see [`weather/`](../weather/README.md)) and a Premier League screen (see
-[`football/`](../football/README.md)).
+(see [`weather/`](../weather/README.md)), a Premier League screen (see
+[`football/`](../football/README.md)) and a used-car market screen for the Polestar 3
+and Volvo EX90 (see [`cars/`](../cars/README.md)).
 
 The E1001 refreshes every 15 minutes and shows the next screen each time, in
 this order (the dots in each screen's header follow the same order):
@@ -37,8 +38,8 @@ From 10:00 PM to 6:00 AM the display sleeps, with no refreshes, to save battery.
 - `larapaper/docker-compose.yml` runs three services together: LaraPaper, the
   calendar screen (`kitchen-board`) and `bridges`.
 - `bridges/` is one Python service for the screens that need outside data. Each
-  screen is its own module there (`weather.py`, `strava.py`, `polestar.py` and
-  `dominion.py`, `football.py`) with its own routes, token and refresh loop; one screen
+  screen is its own module there (`weather.py`, `strava.py`, `polestar.py`,
+  `dominion.py`, `football.py` and `cars.py`) with its own routes, token and refresh loop; one screen
   failing doesn't stop the others.
   `http://localhost:4572/health` shows each screen's status. LaraPaper still
   reaches each screen by its old name (`weather-bridge`, `strava-bridge`,
@@ -212,6 +213,7 @@ Then use these addresses (the bridge pages need the screen's token from
 | `http://localhost:4571/fitness.json` | fitness raw data |
 | `http://localhost:4572/weather.json` | weather raw data |
 | `http://localhost:4573/football.json` | Premier League raw data |
+| `http://localhost:4575/cars.json` | Car market raw data |
 | `http://localhost:4572/health` | the status of all five bridge screens (no token needed) |
 
 Ports 4569–4573 all reach the same `bridges` service; each keeps its own port
