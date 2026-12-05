@@ -27,6 +27,10 @@ Environment:
     CARS_ACCIDENTS          "none" (default): only cars whose history reports no accidents (cars with no
                             history are left out); "unknown-ok": leave out only cars with a reported
                             accident; "any": no accident check
+    CARS_TITLE_SHEET        the Google Sheet of cars with a checked clean title (its ID or link), kept by the
+                            Polestar 3 and EX90 watches. When set, the screen shows only cars whose VIN is on it.
+                            The sheet must be viewable by anyone with the link (the bridge reads it as CSV)
+    CARS_TITLE_TABS         which tab holds which model, default "polestar-3=Polestar 3; volvo-ex90=EX90"
     CARS_CONDITION          used (default, includes certified), cpo (certified only) or all
     CARS_MIN_PRICE          ignore listings priced below this, default 15000 (placeholder prices)
     CARS_ZIP, CARS_DISTANCE search near a ZIP within this many miles; empty = all of the US (default)
@@ -34,7 +38,9 @@ Environment:
                             centre to ZIP centre (zips.csv, Census Bureau), since auto.dev's map
                             position is sometimes missing (0, 0)
     CARS_HOME_LAT/LON       used instead when CARS_HOME_ZIP isn't a known ZIP; default WEATHER_LAT/LON
-    CARS_REFRESH_MINUTES    default 180 (minimum 60). 2 models x 8 a day = ~480 calls a month
+    CARS_REFRESH_MINUTES    default 240 (minimum 60). Each refresh uses one call per model, plus one more per
+                            model to look up clean-title cars by VIN that weren't among the cheapest 20:
+                            at most 4 calls x 6 a day = ~720 a month
     CARS_MONTHLY_CALLS      stop calling auto.dev after this many calls in a month, default 900
     CARS_NEW_HOURS          a car counts as NEW for this long after it first shows up, default 48
     CARS_STUDIO             "on" (default): download each model's official studio side view (Polestar's
@@ -76,7 +82,7 @@ log = logging.getLogger("cars")
 TZ = ZoneInfo(os.getenv("TZ") or "America/New_York")
 API_KEY = setting("CARS", "API_KEY").strip()
 BRIDGE_TOKEN = setting("CARS", "BRIDGE_TOKEN")
-REFRESH_MINUTES = max(60, int(setting("CARS", "REFRESH_MINUTES", "180") or 180))
+REFRESH_MINUTES = max(60, int(setting("CARS", "REFRESH_MINUTES", "240") or 240))
 MONTHLY_CALLS = int(setting("CARS", "MONTHLY_CALLS", "900") or 900)
 CONDITION = (setting("CARS", "CONDITION", "used") or "used").strip().lower()
 MIN_PRICE = int(setting("CARS", "MIN_PRICE", "15000") or 15000)
@@ -89,6 +95,13 @@ IMAGES_DIR = Path(setting("CARS", "IMAGES_DIR", "/app/images/cars"))
 DATA_DIR = Path(setting("CARS", "DATA_DIR", "/data/cars"))
 DEMO = flag("CARS", "DEMO")
 ACCIDENTS = (setting("CARS", "ACCIDENTS", "none") or "none").strip().lower()
+_sheet = setting("CARS", "TITLE_SHEET").strip()
+_m = re.search(r"/d/([A-Za-z0-9_-]{20,})", _sheet)
+TITLE_SHEET = _m.group(1) if _m else _sheet
+TITLE_TABS = {k.strip().lower(): v.strip() for k, _, v in
+              (part.partition("=") for part in (setting("CARS", "TITLE_TABS", "polestar-3=Polestar 3; volvo-ex90=EX90")).split(";"))
+              if k.strip() and v.strip()}
+VIN_RE = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b")
 
 
 def _float(v: str) -> float | None:
@@ -684,6 +697,13 @@ def _demo(s: dict[str, Any], mem: Memory, now: datetime) -> tuple[list[dict[str,
     return cars, rng.randint(28, 140)
 
 
+def _demo_clean(cars: list[dict[str, Any]]) -> set[str] | None:
+    """Demo: pretend the cheapest two are buybacks that never made the clean-title sheet."""
+    if not TITLE_SHEET:
+        return None
+    return {c["vin"] for c in sorted(cars, key=lambda c: c["price"])[2:14]}
+
+
 def _demo_flags(cars: list[dict[str, Any]]) -> None:
     """Show off the NEW and price-cut markers in demo mode."""
     cars = sorted(cars, key=lambda c: c["price"])
@@ -692,8 +712,81 @@ def _demo_flags(cars: list[dict[str, Any]]) -> None:
         cars[3]["cut"] = "$1.5k"
 
 
+# ── The clean-title sheet ──
+async def read_title_sheet(client: httpx.AsyncClient, tab: str) -> set[str]:
+    """The VINs on one tab of the clean-title sheet, read through Google's CSV export
+    (works when the sheet is viewable by anyone with the link)."""
+    import csv
+
+    url = f"https://docs.google.com/spreadsheets/d/{TITLE_SHEET}/gviz/tq"
+    r = await client.get(url, params={"tqx": "out:csv", "sheet": tab}, timeout=30)
+    if r.status_code in (401, 403) or "accounts.google.com" in str(r.url) or r.headers.get("content-type", "").startswith("text/html"):
+        raise RuntimeError("the clean-title sheet isn't viewable by link; in Google Sheets: Share → General access → "
+                           "Anyone with the link → Viewer")
+    r.raise_for_status()
+    rows = list(csv.reader(io.StringIO(r.text)))
+    if not rows:
+        return set()
+    head = [h.strip().lower() for h in rows[0]]
+    col = head.index("vin") if "vin" in head else 0
+    title_col = head.index("title") if "title" in head else None
+    vins = set()
+    for row in rows[1:]:
+        if col >= len(row):
+            continue
+        if title_col is not None and title_col < len(row) and row[title_col].strip() and row[title_col].strip().lower() != "clean":
+            continue
+        m = VIN_RE.search(row[col].strip().upper())
+        if m:
+            vins.add(m.group(0))
+    return vins
+
+
 # ── Live data ──
 class Source:
+    async def _clean_vins(self, client: httpx.AsyncClient, s: dict[str, Any], now: datetime) -> set[str] | None:
+        """The model's VINs from the clean-title sheet, or None when no sheet is set up. If the sheet
+        can't be read, the last copy that was read (kept for up to 3 days) is used."""
+        if not TITLE_SHEET:
+            return None
+        tab = TITLE_TABS.get(s["key"])
+        if not tab:
+            log.warning("CARS_TITLE_TABS has no tab for %s; showing none of its cars", s["label"])
+            return set()
+        store = self.mem.data.setdefault("title_sheet", {})
+        try:
+            vins = await read_title_sheet(client, tab)
+            store[s["key"]] = {"at": now.isoformat(), "vins": sorted(vins)}
+            log.info("%s: %d cars with a clean title on the sheet", s["label"], len(vins))
+            return vins
+        except Exception as err:
+            kept = store.get(s["key"])
+            if kept and now - datetime.fromisoformat(kept["at"]) < timedelta(days=3):
+                log.warning("Could not read the clean-title sheet (%s); using the copy from %s", err, kept["at"][:16])
+                return set(kept["vins"])
+            raise RuntimeError(f"Could not read the clean-title sheet: {err}")
+
+    async def _by_vin(self, client: httpx.AsyncClient, s: dict[str, Any], vins: list[str]) -> list[dict[str, Any]]:
+        """Look up clean-title cars that weren't among the cheapest 20, by VIN, in one call."""
+        if not vins or self.mem.data.get("vin_lookup") == "unsupported":
+            return []
+        params = {"vin": ",".join(vins[:PAGE]), "limit": PAGE}
+        r = await client.get(API, params=params, headers={"Authorization": f"Bearer {API_KEY}"})
+        self.mem.count_call()
+        if r.status_code == 400:
+            log.warning("auto.dev won't look up several VINs at once (%s); clean-title cars outside the cheapest 20 "
+                        "won't show", r.text[:200])
+            self.mem.data["vin_lookup"] = "unsupported"
+            return []
+        r.raise_for_status()
+        body = r.json()
+        items = body.get("data") or []
+        if isinstance(items, dict):
+            items = [items]
+        found = [c for c in (normalise(i, s) for i in items) if c]
+        log.info("%s: looked up %d clean-title VINs, %d listed and passing the screen's checks", s["label"], len(vins), len(found))
+        return found
+
     def __init__(self) -> None:
         self.panel: dict[str, Any] | None = None
         self.error: str | None = None
@@ -748,7 +841,7 @@ class Source:
             raise RuntimeError("CARS_SEARCHES has no models")
         if not DEMO and not API_KEY:
             raise RuntimeError("Set CARS_API_KEY in larapaper/.env (a free key from auto.dev)")
-        if not DEMO and self.mem.calls_left(now) < len(SEARCHES) + sum(1 for s in SEARCHES if s.get("packs")):
+        if not DEMO and self.mem.calls_left(now) < len(SEARCHES) * (2 if TITLE_SHEET else 1) + sum(1 for s in SEARCHES if s.get("packs")):
             msg = f"Used this month's {MONTHLY_CALLS} auto.dev calls; resumes on the 1st"
             if self.panel:
                 self.error = msg
@@ -760,7 +853,7 @@ class Source:
         headers = {"User-Agent": "reterminal-e1001 (personal e-paper display)", "Accept": "application/json"}
         async with httpx.AsyncClient(timeout=30, headers=headers, follow_redirects=True) as client:
             for s in SEARCHES:
-                self.mem.reset_if_changed(s["key"], "+".join(s.get("packs", [])) + ("/" + s["drivetrain"] if s.get("drivetrain") else "") + "/accidents-" + ACCIDENTS)
+                self.mem.reset_if_changed(s["key"], "+".join(s.get("packs", [])) + ("/" + s["drivetrain"] if s.get("drivetrain") else "") + "/accidents-" + ACCIDENTS + ("/clean-titles" if TITLE_SHEET else ""))
                 trims = None if DEMO else await self._trims(client, s, now)
                 if DEMO:
                     cars, total = _demo(s, self.mem, now)
@@ -788,13 +881,27 @@ class Source:
                                  "(CARS_SEARCHES uses \"Make Model\").", s["label"])
                     elif items and not cars:
                         log.info("%s: %d listings, none usable; first one's keys: %s", s["label"], len(items), sorted(items[0]))
+                listed = total if total is not None else len(cars)
+                clean = _demo_clean(cars) if DEMO else await self._clean_vins(client, s, now)
+                if clean is not None:
+                    have = {c["vin"] for c in cars}
+                    missing = sorted(clean - have)
+                    if missing and not DEMO and trims != []:
+                        extra = await self._by_vin(client, s, missing)
+                        cars += [c for c in extra if c["vin"] in clean and c["vin"] not in have]
+                    cars = [c for c in cars if c["vin"] in clean]
+                    total = len(cars)
                 self.mem.note(s["key"], cars, now)
                 if DEMO:
                     _demo_flags(cars)
                 if cars:
                     self.mem.note_low(s["key"], min(c["price"] for c in cars), now)
                 pic = await picture(client, s, min(cars, key=lambda c: c["price"]) if cars else None)
-                columns.append(build_column(s, cars, total, self.mem, now, pic))
+                col = build_column(s, cars, total, self.mem, now, pic)
+                col["checked"] = clean is not None
+                col["listed_s"] = f"{listed:,}" if listed is not None else ""
+                col["sheet_count"] = len(clean) if clean is not None else None
+                columns.append(col)
                 log.info("Refreshed %s: %s for sale, lowest %s", s["label"], columns[-1]["count_s"], columns[-1]["low"])
         self.mem.save()
         left = self.mem.calls_left(now)
@@ -819,6 +926,8 @@ def health() -> dict[str, Any]:
         "demo": DEMO,
         "models": [s["label"] for s in SEARCHES],
         "calls_this_month": source.mem.data.get("calls", 0),
+        "title_sheet": {k: {"read_at": v.get("at"), "cars": len(v.get("vins", []))}
+                        for k, v in source.mem.data.get("title_sheet", {}).items()} if TITLE_SHEET else "not set",
         "last_ok": source.last_ok.isoformat() if source.last_ok else None,
         "error": source.error,
     }
