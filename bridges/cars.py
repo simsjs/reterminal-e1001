@@ -27,7 +27,10 @@ Environment:
     CARS_CONDITION          used (default, includes certified), cpo (certified only) or all
     CARS_MIN_PRICE          ignore listings priced below this, default 15000 (placeholder prices)
     CARS_ZIP, CARS_DISTANCE search near a ZIP within this many miles; empty = all of the US (default)
-    CARS_HOME_LAT/LON       where "mi away" is measured from; default WEATHER_LAT/LON
+    CARS_HOME_ZIP           where "mi away" is measured from, default 22042. Distances run from ZIP
+                            centre to ZIP centre (zips.csv, Census Bureau), since auto.dev's map
+                            position is sometimes missing (0, 0)
+    CARS_HOME_LAT/LON       used instead when CARS_HOME_ZIP isn't a known ZIP; default WEATHER_LAT/LON
     CARS_REFRESH_MINUTES    default 180 (minimum 60). 2 models x 8 a day = ~480 calls a month
     CARS_MONTHLY_CALLS      stop calling auto.dev after this many calls in a month, default 900
     CARS_NEW_HOURS          a car counts as NEW for this long after it first shows up, default 48
@@ -91,8 +94,37 @@ def _float(v: str) -> float | None:
         return None
 
 
-HOME = (_float(setting("CARS", "HOME_LAT") or os.getenv("WEATHER_LAT", "")),
-        _float(setting("CARS", "HOME_LON") or os.getenv("WEATHER_LON", "")))
+def _load_zips(path: Path) -> dict[str, tuple[float, float]]:
+    """zips.csv: "zip,lat,lon" for every US ZIP code area, from the Census Bureau Gazetteer."""
+    out: dict[str, tuple[float, float]] = {}
+    try:
+        for line in path.read_text().splitlines():
+            if line and not line.startswith("#"):
+                z, lat, lon = line.split(",")
+                out[z] = (float(lat), float(lon))
+    except Exception as err:
+        log.warning("Could not read %s (%s); distances use the listings' own map positions", path, err)
+    return out
+
+
+ZIPS = _load_zips(Path(__file__).with_name("zips.csv"))
+
+
+def zip_point(z: Any) -> tuple[float, float] | None:
+    """A ZIP's centre (lat, lon); a ZIP missing from the table (PO boxes, new ones) takes its
+    nearest neighbour in the same area, e.g. 22040 -> 22041."""
+    z = str(z or "").strip()[:5]
+    if not re.fullmatch(r"\d{5}", z) or not ZIPS:
+        return None
+    if z in ZIPS:
+        return ZIPS[z]
+    near = [k for k in ZIPS if k[:3] == z[:3]]
+    return ZIPS[min(near, key=lambda k: abs(int(k) - int(z)))] if near else None
+
+
+HOME_ZIP = setting("CARS", "HOME_ZIP", "22042").strip()
+HOME = zip_point(HOME_ZIP) or (_float(setting("CARS", "HOME_LAT") or os.getenv("WEATHER_LAT", "")),
+                               _float(setting("CARS", "HOME_LON") or os.getenv("WEATHER_LON", "")))
 
 API = "https://api.auto.dev/listings"
 PAGE = 20           # the free plan's largest page
@@ -191,7 +223,7 @@ def _clock(t: datetime) -> str:
 
 
 def _miles_away(lon: float | None, lat: float | None) -> int | None:
-    if None in (lon, lat) or None in HOME:
+    if None in (lon, lat) or None in HOME or (not lon and not lat):
         return None
     hlat, hlon = HOME
     p1, p2 = math.radians(hlat), math.radians(lat)
@@ -237,6 +269,12 @@ def _colour(raw: str | None) -> str:
 
 
 # ── Listings ──
+def _where(item: dict[str, Any], lon: Any, lat: Any) -> tuple[Any, Any]:
+    """The listing's (lon, lat): its ZIP's centre, else auto.dev's map position."""
+    pt = zip_point(_get(item, "retailListing.zip"))
+    return (pt[1], pt[0]) if pt else (lon, lat)
+
+
 def normalise(item: dict[str, Any], s: dict[str, Any]) -> dict[str, Any] | None:
     """One auto.dev listing -> the fields the screen uses, or None if it isn't a usable listing."""
     vin = _get(item, "vehicle.vin", "vin")
@@ -262,7 +300,7 @@ def normalise(item: dict[str, Any], s: dict[str, Any]) -> dict[str, Any] | None:
         "miles": _get(item, "retailListing.miles", "retailListing.mileage", "vehicle.mileage", "vehicle.miles"),
         "cpo": bool(_get(item, "retailListing.cpo")),
         "place": ", ".join(p for p in (str(city).title(), state) if p),
-        "away": _miles_away(lon, lat),
+        "away": _miles_away(*_where(item, lon, lat)),
         "dealer": _get(item, "retailListing.dealer") or "",
         "photo_url": _get(item, "retailListing.primaryImage"),
     }

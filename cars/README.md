@@ -74,7 +74,7 @@ The listings don't say which packs a car has (Plus, Pilot and so on), so check t
 | `CARS_PHOTOS` | `on` | With no studio picture, use the cheapest car's listing photo; `off` to skip it |
 | `CARS_DEMO` | 0 | `1` shows made-up listings |
 
-"mi away" is measured from `WEATHER_LAT` / `WEATHER_LON`; set `CARS_HOME_LAT` / `CARS_HOME_LON` to measure from somewhere else.
+"mi away" is a straight line from the centre of `CARS_HOME_ZIP` (default 22042) to the centre of the listing's ZIP, from the Census Bureau's ZIP table in `bridges/zips.csv`. auto.dev's own map position for a listing is sometimes missing, so it's used only when a ZIP isn't known.
 
 ## Notes
 
