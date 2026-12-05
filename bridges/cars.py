@@ -478,12 +478,33 @@ def side_view_score(raw: bytes) -> float:
     return (box[2] - box[0]) / max(1, box[3] - box[1])
 
 
+def _already_eink(im: Any, w: int, h: int) -> bool:
+    """True for a picture that is already pure black and white and fits the box."""
+    if im.width > w or im.height > h:
+        return False
+    if im.mode == "1":
+        return True
+    if im.mode not in ("L", "P", "RGB", "RGBA", "LA"):
+        return False
+    colours = im.convert("L").getcolors(4)
+    return bool(colours) and all(v in (0, 255) for _, v in colours)
+
+
 def eink_cutout(raw: bytes, w: int = PHOTO_W, h: int = PHOTO_H) -> str:
     """A car on a transparent (or white) background: trimmed, fitted whole, dithered, and given a black
     outline so a white or silver car still stands out from the white screen."""
     from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps
 
-    im, box = _outline_box(ImageOps.exif_transpose(Image.open(io.BytesIO(raw))))
+    src = Image.open(io.BytesIO(raw))
+    if _already_eink(src, w, h):
+        # Already converted (pure black and white, no bigger than the box): use it as it is, centred,
+        # since shrinking a dithered picture again turns it to mush.
+        canvas = Image.new("1", (w, h), 1)
+        canvas.paste(src.convert("1"), ((w - src.width) // 2, (h - src.height) // 2))
+        buf = io.BytesIO()
+        canvas.save(buf, format="PNG", optimize=True)
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    im, box = _outline_box(ImageOps.exif_transpose(src))
     if box:
         im = im.crop(box)
     scale = min((w - 16) / im.width, (h - 12) / im.height)
@@ -492,10 +513,14 @@ def eink_cutout(raw: bytes, w: int = PHOTO_W, h: int = PHOTO_H) -> str:
     flat = Image.new("RGBA", im.size, (255, 255, 255, 255))
     flat.alpha_composite(im)
     gray = ImageOps.autocontrast(flat.convert("L"), cutoff=1)
-    gray = ImageEnhance.Contrast(gray).enhance(1.35)
+    # Lift the mid-tones so dark paint dithers to a readable grey instead of a solid blob,
+    # then sharpen so wheels, lights and windows keep their edges.
+    gray = gray.point(lambda v: round(255 * (v / 255) ** 0.6))
+    gray = ImageEnhance.Contrast(gray).enhance(1.4)
+    gray = gray.filter(ImageFilter.UnsharpMask(1.5, 160, 2))
     body = gray.convert("1").convert("L")                       # Floyd–Steinberg dithering
     body = ImageChops.lighter(body, ImageChops.invert(mask))    # nothing outside the car
-    edge = ImageChops.subtract(mask.filter(ImageFilter.MaxFilter(5)), mask)  # a 2 px ring around it
+    edge = ImageChops.subtract(mask.filter(ImageFilter.MaxFilter(3)), mask)  # a 1 px ring around it
     body = ImageChops.darker(body, ImageChops.invert(edge))
     canvas = Image.new("L", (w, h), 255)
     # Sit the car on the bottom of the box, like the other pictures, with a little room to spare.
