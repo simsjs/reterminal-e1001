@@ -327,6 +327,7 @@ def normalise(item: dict[str, Any], s: dict[str, Any]) -> dict[str, Any] | None:
         "away": _miles_away(*_where(item, lon, lat)),
         "dealer": _get(item, "retailListing.dealer") or "",
         "photo_url": _get(item, "retailListing.primaryImage"),
+        "listed": str(_get(item, "createdAt") or "")[:10] or None,   # the day the dealer listed it
     }
 
 
@@ -366,7 +367,8 @@ class Memory:
 
     def reset_if_changed(self, key: str, signature: str) -> None:
         """Forget a model's cars and daily lows when what counts as a match changes,
-        so cars that newly qualify aren't all marked NEW and the trend isn't mixed."""
+        so cars that newly qualify aren't all marked NEW and the trend isn't mixed.
+        The trend's earlier days are then rebuilt by backfill_lows."""
         sigs = self.data.setdefault("filters", {})
         if sigs.get(key) != signature:
             if key in sigs or self.data["cars"].get(key):
@@ -405,6 +407,26 @@ class Memory:
         lows[day] = min(low, lows.get(day, low))
         for d in sorted(lows)[:-90]:
             del lows[d]
+
+    def backfill_lows(self, key: str, signature: str, cars: list[dict[str, Any]], now: datetime) -> int:
+        """Fill in the trend's earlier days from the cars that qualify now, once per search: each car counts
+        from the day it was listed, at today's price. auto.dev keeps no price history, so this can't see
+        cars that sold before today or price changes; days the bridge recorded itself are never replaced.
+        Runs on a model's first refresh and again whenever its search changes."""
+        done = self.data.setdefault("backfilled", {})
+        if done.get(key) == signature:
+            return 0
+        done[key] = signature
+        lows = self.data["lows"].setdefault(key, {})
+        today = now.date()
+        added = 0
+        for back in range(TREND_DAYS - 1, 0, -1):
+            day = (today - timedelta(days=back)).isoformat()
+            prices = [c["price"] for c in cars if c.get("listed") and c["listed"] <= day]
+            if prices and day not in lows:
+                lows[day] = min(prices)
+                added += 1
+        return added
 
     def trend(self, key: str, now: datetime) -> dict[str, Any] | None:
         """The lowest price per day over the last 30 days as a polyline for the recipe."""
@@ -879,7 +901,8 @@ class Source:
         headers = {"User-Agent": "reterminal-e1001 (personal e-paper display)", "Accept": "application/json"}
         async with httpx.AsyncClient(timeout=30, headers=headers, follow_redirects=True) as client:
             for s in SEARCHES:
-                self.mem.reset_if_changed(s["key"], "+".join(s.get("packs", [])) + ("/" + s["drivetrain"] if s.get("drivetrain") else "") + "/accidents-" + ACCIDENTS + ("/clean-titles" if TITLE_SHEET else ""))
+                signature = "+".join(s.get("packs", [])) + ("/" + s["drivetrain"] if s.get("drivetrain") else "") + "/accidents-" + ACCIDENTS + ("/clean-titles" if TITLE_SHEET else "")
+                self.mem.reset_if_changed(s["key"], signature)
                 trims = None if DEMO else await self._trims(client, s, now)
                 if DEMO:
                     cars, total = _demo(s, self.mem, now)
@@ -922,6 +945,11 @@ class Source:
                     _demo_flags(cars)
                 if cars:
                     self.mem.note_low(s["key"], min(c["price"] for c in cars), now)
+                    if not DEMO:
+                        added = self.mem.backfill_lows(s["key"], signature, cars, now)
+                        if added:
+                            log.info("%s: filled in %d earlier days of the trend from when today's cars were listed",
+                                     s["label"], added)
                 pic = await picture(client, s, min(cars, key=lambda c: c["price"]) if cars else None)
                 col = build_column(s, cars, total, self.mem, now, pic)
                 col["checked"] = clean is not None

@@ -17,6 +17,8 @@ The preview uses made-up listings and a plain drawing in place of the studio pic
 
 The screen is one part of the `bridges` service (`bridges/cars.py`, which LaraPaper reaches as `cars-bridge`). Every 3 hours it asks the [auto.dev Vehicle Listings API](https://www.auto.dev/listings) for the 20 cheapest used cars of each model across the US, which covers listings from US dealers. It remembers what it has seen (in the `cars` Docker volume) to spot new cars and price cuts, and the lowest price each day for the trend line.
 
+The trend line starts over when a model's search changes (a new filter, or the clean-title sheet), so it never mixes two different sets of cars. On the next refresh the bridge fills in the earlier days from the cars that qualify now: each counts from the day its dealer listed it (auto.dev's `createdAt`), at today's price. That's an estimate, because auto.dev keeps no price history, and cars that sold before today can't be seen. From then on, each refresh records the real lowest price for the day, and the bridge never overwrites a day it recorded itself.
+
 auto.dev's free plan allows 1,000 calls a month. The screen uses one call per model per refresh, about 480 a month at the defaults. It counts its calls and stops at 900 a month, keeping the last listings on screen until the 1st.
 
 The listings don't say which packs a car has (Plus, Pilot and so on), so check the listing itself before you get excited.
