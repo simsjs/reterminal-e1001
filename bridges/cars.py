@@ -19,6 +19,11 @@ Environment:
     CARS_BRIDGE_TOKEN       shared secret LaraPaper must send (optional; listings aren't private)
     CARS_SEARCHES           the models, comma-separated, "Make Model" and optionally ":budget".
                             Default "Polestar 3:45000, Volvo EX90"
+    CARS_PACKS              packs a car must have, per model: "Make Model: Pack + Pack", models separated
+                            by ";". Default "Polestar 3: Pilot + Plus". A car counts if its trim names every
+                            pack, or is a trim that comes with them all (Polestar 3 Launch Edition). Empty = any car
+    CARS_DRIVETRAIN         drivetrain per model: "Make Model: AWD", models separated by ";".
+                            Default "Volvo EX90: AWD". Empty = any drivetrain
     CARS_CONDITION          used (default, includes certified), cpo (certified only) or all
     CARS_MIN_PRICE          ignore listings priced below this, default 15000 (placeholder prices)
     CARS_ZIP, CARS_DISTANCE search near a ZIP within this many miles; empty = all of the US (default)
@@ -124,6 +129,49 @@ def parse_searches(raw: str) -> list[dict[str, Any]]:
 
 SEARCHES = parse_searches(setting("CARS", "SEARCHES", "Polestar 3:45000, Volvo EX90"))
 
+# Trims that come with every pack, so they qualify without naming them (Polestar 3 Launch
+# Editions have the Pilot and Plus packs as standard).
+FULLY_LOADED = {"polestar-3": ("launch edition",)}
+
+
+def parse_packs(raw: str) -> dict[str, list[str]]:
+    """"Polestar 3: Pilot + Plus; Volvo EX90: Ultra" -> {"polestar-3": ["pilot", "plus"], ...}."""
+    out: dict[str, list[str]] = {}
+    for part in raw.split(";"):
+        name, _, packs = part.partition(":")
+        key = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
+        names = [p.strip().lower() for p in packs.split("+") if p.strip()]
+        if key and names:
+            out[key] = names
+    return out
+
+
+PACKS = parse_packs(setting("CARS", "PACKS", "Polestar 3: Pilot + Plus"))
+DRIVETRAINS = {k: v[0].upper() for k, v in parse_packs(setting("CARS", "DRIVETRAIN", "Volvo EX90: AWD")).items()}
+for _s in SEARCHES:
+    _s["packs"] = PACKS.get(_s["key"], [])
+    _s["drivetrain"] = DRIVETRAINS.get(_s["key"], "")
+
+
+def has_packs(trim: str, s: dict[str, Any]) -> bool:
+    """Does a trim name say the car has every pack this model needs?"""
+    t = (trim or "").lower()
+    if not s.get("packs"):
+        return True
+    if any(f in t for f in FULLY_LOADED.get(s["key"], ())):
+        return True
+    return all(re.search(rf"\b{re.escape(p)}\b", t) for p in s["packs"])
+
+
+# auto.dev's listings carry no title history, so the only sign of a branded title is the
+# dealer saying so in the listing's trim or page address.
+BRANDED = re.compile(r"salvage|rebuil|reconstruct|branded|flood|lemon|buy-?back|hail|theft[- ]recover|junk", re.I)
+
+
+def branded(item: dict[str, Any]) -> bool:
+    text = " ".join(str(_get(item, f) or "") for f in ("vehicle.trim", "vehicle.series", "retailListing.vdp"))
+    return bool(BRANDED.search(text))
+
 
 # ── Formatting ──
 def _money(n: float | int | None) -> str:
@@ -195,6 +243,13 @@ def normalise(item: dict[str, Any], s: dict[str, Any]) -> dict[str, Any] | None:
     price = _get(item, "retailListing.price")
     if not vin or not price or price < MIN_PRICE:
         return None
+    if branded(item):
+        return None
+    drive = str(_get(item, "vehicle.drivetrain") or "").upper()
+    if s.get("drivetrain") and drive != s["drivetrain"]:
+        return None
+    if not has_packs(" ".join(str(_get(item, f) or "") for f in ("vehicle.trim", "vehicle.series", "retailListing.vdp")).replace("-", " "), s):
+        return None
     loc = item.get("location") if isinstance(item.get("location"), list) else [None, None]
     lon, lat = (loc + [None, None])[:2]
     city, state = _get(item, "retailListing.city") or "", _get(item, "retailListing.state") or ""
@@ -246,6 +301,17 @@ class Memory:
 
     def count_call(self) -> None:
         self.data["calls"] = int(self.data.get("calls", 0)) + 1
+
+    def reset_if_changed(self, key: str, signature: str) -> None:
+        """Forget a model's cars and daily lows when what counts as a match changes,
+        so cars that newly qualify aren't all marked NEW and the trend isn't mixed."""
+        sigs = self.data.setdefault("filters", {})
+        if sigs.get(key) != signature:
+            if key in sigs or self.data["cars"].get(key):
+                log.info("%s: the search changed; starting its NEW marks and trend afresh", key)
+            self.data["cars"].pop(key, None)
+            self.data["lows"].pop(key, None)
+            sigs[key] = signature
 
     # Cars: NEW and price cuts
     def note(self, key: str, cars: list[dict[str, Any]], now: datetime) -> None:
@@ -585,12 +651,36 @@ class Source:
         self.last_ok: datetime | None = None
         self.mem = Memory(DATA_DIR / ("demo.json" if DEMO else "state.json"))
 
+    async def _trims(self, client: httpx.AsyncClient, s: dict[str, Any], now: datetime) -> list[str] | None:
+        """The trim names that have the model's packs, from auto.dev's trim list. That list
+        costs a call, so it's fetched once a day. None means any trim will do."""
+        if not s.get("packs"):
+            return None
+        cache = self.mem.data.setdefault("trims", {}).get(s["key"])
+        today = now.date().isoformat()
+        if not cache or cache.get("day") != today:
+            p = {k: v for k, v in self._params(s).items() if k not in ("sort", "includes")}
+            p.update(limit=1, includes="facets")
+            r = await client.get(API, params=p, headers={"Authorization": f"Bearer {API_KEY}"})
+            self.mem.count_call()
+            if r.status_code in (401, 403):
+                raise RuntimeError(f"auto.dev refused the API key ({r.status_code}); check CARS_API_KEY")
+            r.raise_for_status()
+            facets = (r.json().get("facets") or {}).get("trims") or {}
+            names = [re.sub(r"\s*\(\d+\)$", "", t) for t in facets]
+            cache = self.mem.data["trims"][s["key"]] = {"day": today, "all": names}
+        ok = [t for t in cache["all"] if has_packs(t, s)]
+        log.info("%s: trims with %s: %s", s["label"], " + ".join(p.title() for p in s["packs"]), ", ".join(ok) or "none")
+        return ok
+
     def _params(self, s: dict[str, Any]) -> dict[str, Any]:
         p: dict[str, Any] = {
             "vehicle.make": s["make"], "vehicle.model": s["model"],
             "retailListing.price": f"{MIN_PRICE}-500000",
             "sort": "price.asc", "limit": PAGE, "includes": "total",
         }
+        if s.get("drivetrain"):
+            p["vehicle.drivetrain"] = s["drivetrain"]
         if CONDITION == "cpo":
             p["retailListing.cpo"] = "true"
         elif CONDITION != "all":
@@ -607,7 +697,7 @@ class Source:
             raise RuntimeError("CARS_SEARCHES has no models")
         if not DEMO and not API_KEY:
             raise RuntimeError("Set CARS_API_KEY in larapaper/.env (a free key from auto.dev)")
-        if not DEMO and self.mem.calls_left(now) < len(SEARCHES):
+        if not DEMO and self.mem.calls_left(now) < len(SEARCHES) + sum(1 for s in SEARCHES if s.get("packs")):
             msg = f"Used this month's {MONTHLY_CALLS} auto.dev calls; resumes on the 1st"
             if self.panel:
                 self.error = msg
@@ -619,10 +709,17 @@ class Source:
         headers = {"User-Agent": "reterminal-e1001 (personal e-paper display)", "Accept": "application/json"}
         async with httpx.AsyncClient(timeout=30, headers=headers, follow_redirects=True) as client:
             for s in SEARCHES:
+                self.mem.reset_if_changed(s["key"], "+".join(s.get("packs", [])) + ("/" + s["drivetrain"] if s.get("drivetrain") else ""))
+                trims = None if DEMO else await self._trims(client, s, now)
                 if DEMO:
                     cars, total = _demo(s, self.mem, now)
+                elif trims == []:
+                    cars, total = [], 0
                 else:
-                    r = await client.get(API, params=self._params(s), headers={"Authorization": f"Bearer {API_KEY}"})
+                    params = self._params(s)
+                    if trims:
+                        params["vehicle.trim"] = ",".join(trims)
+                    r = await client.get(API, params=params, headers={"Authorization": f"Bearer {API_KEY}"})
                     self.mem.count_call()
                     if r.status_code in (401, 403):
                         raise RuntimeError(f"auto.dev refused the API key ({r.status_code}); check CARS_API_KEY")
