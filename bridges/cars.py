@@ -132,7 +132,7 @@ HOME = zip_point(HOME_ZIP) or (_float(setting("CARS", "HOME_LAT") or os.getenv("
 
 API = "https://api.auto.dev/listings"
 PAGE = 20           # the free plan's largest page
-ROWS = 6            # cars listed per column
+ROWS = 3            # cars listed per column (big enough to read across the kitchen)
 TREND_DAYS = 30
 PHOTO_W, PHOTO_H = 164, 96   # inside the 2 px border of the 168 x 100 box
 DROP_DAYS = 7       # how long a price cut stays marked
@@ -255,6 +255,7 @@ def _trim(raw: str | None, model: str) -> str:
         return ""
     t = re.sub(rf"\b{re.escape(model)}\b", "", raw, flags=re.I)
     t = re.sub(r"\b(AWD|4dr|SUV|Sport Utility|Utility|Long Range)\b", "", t, flags=re.I)
+    t = re.sub(r"\bEdition\b", "Ed.", t, flags=re.I)   # "Launch Edition" -> "Launch Ed." to fit the big type
     t = re.sub(r"\s{2,}", " ", t).strip(" -·,")
     # "dual motor performance" -> "Dual Motor Performance"; keep codes like "B5" or "PHEV" as they are.
     return " ".join(w if w.isupper() or any(ch.isdigit() for ch in w) else w.capitalize() for w in t.split())

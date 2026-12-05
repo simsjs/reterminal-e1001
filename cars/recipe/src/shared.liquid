@@ -55,46 +55,46 @@
   .cm { box-sizing: border-box; display: flex; width: 100%; height: 100%; color: #000; font-family: "Inter", "Helvetica Neue", Arial, sans-serif; font-variant-numeric: tabular-nums; line-height: 1.1; }
   .cm * { box-sizing: border-box; }
   .cm-mono { font-family: "KB Mono", "Courier New", monospace; }
-  .cm-label { font: 700 11px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+  .cm-label { font: 700 13px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
   .cm-vrule { flex: none; border-left: 2px solid #000; }
 
   /* One column per model */
-  .cm-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 10px 16px 6px 16px; }
+  .cm-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 9px 16px 4px 16px; }
   .cm-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
-  .cm-make { font: 700 12px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.22em; }
-  .cm-model { margin-top: 3px; font-size: 40px; font-weight: 800; letter-spacing: -0.03em; line-height: 0.9; white-space: nowrap; }
+  .cm-make { font: 700 15px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.22em; }
+  .cm-model { margin-top: 3px; font-size: 46px; font-weight: 800; letter-spacing: -0.03em; line-height: 0.9; white-space: nowrap; }
   .cm-count { text-align: right; }
-  .cm-count b { display: block; font-size: 34px; font-weight: 800; letter-spacing: -0.03em; line-height: 0.9; }
-  .cm-count span { font: 700 10px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.06em; }
-  .cm-sub { display: flex; align-items: center; gap: 6px; margin-top: 7px; padding-bottom: 7px; border-bottom: 2px solid #000; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .cm-count b { display: block; font-size: 44px; font-weight: 800; letter-spacing: -0.03em; line-height: 0.9; }
+  .cm-count span { font: 700 13px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.06em; }
+  .cm-sub { display: flex; align-items: center; gap: 6px; margin-top: 7px; padding-bottom: 7px; border-bottom: 2px solid #000; font-size: 18px; font-weight: 600; white-space: nowrap; }
   .cm-sub .lo { font-weight: 800; }
-  .cm-tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 9px; background: #000; color: #fff; font: 700 10px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.03em; white-space: nowrap; }
+  .cm-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 11px; background: #000; color: #fff; font: 700 13px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.03em; white-space: nowrap; }
   .cm-tag.out { background: #fff; color: #000; border: 1.5px solid #000; }
 
   /* Picture and 30-day trend */
   .cm-media { display: flex; gap: 10px; margin-top: 8px; height: 100px; }
   .cm-photo { flex: none; position: relative; width: 168px; height: 100px; border: 2px solid #000; overflow: hidden; display: flex; align-items: center; justify-content: center; }
   .cm-photo img { display: block; image-rendering: pixelated; }
-  .cm-photo .cap { position: absolute; left: 0; bottom: 0; max-width: 100%; background: #000; color: #fff; padding: 2px 5px; font: 700 9px/1 "KB Mono", "Courier New", monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cm-photo .cap { position: absolute; left: 0; bottom: 0; max-width: 100%; background: #000; color: #fff; padding: 2px 5px; font: 700 11px/1 "KB Mono", "Courier New", monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cm-trend { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
   .cm-trend svg { display: block; margin-top: 3px; }
-  .cm-trend .row { display: flex; justify-content: space-between; font: 400 10px/1 "KB Mono", "Courier New", monospace; }
-  .cm-trend .chg { font: 700 14px/1 "KB Mono", "Courier New", monospace; }
-  .cm-trend .wait { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; text-align: center; border: 1.5px dashed #000; font-size: 11px; font-weight: 600; padding: 6px; }
+  .cm-trend .row { display: flex; justify-content: space-between; font: 400 12px/1 "KB Mono", "Courier New", monospace; }
+  .cm-trend .chg { font: 700 17px/1 "KB Mono", "Courier New", monospace; }
+  .cm-trend .wait { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; text-align: center; border: 1.5px dashed #000; font-size: 14px; font-weight: 600; padding: 6px; }
 
   /* The cheapest cars */
   .cm-listhead { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; padding-bottom: 3px; border-bottom: 2px solid #000; }
-  .cm-car { display: grid; grid-template-columns: 74px 1fr auto; align-items: center; column-gap: 8px; height: 34px; border-bottom: 1px solid #000; }
+  .cm-car { display: grid; grid-template-columns: 112px 1fr auto; align-items: center; column-gap: 10px; height: 64px; border-bottom: 1px solid #000; }
   .cm-car:last-child { border-bottom: none; }
-  .cm-price { font: 700 15px/1 "KB Mono", "Courier New", monospace; letter-spacing: -0.03em; white-space: nowrap; }
-  .cm-car.under .cm-price { background: #000; color: #fff; padding: 3px 4px; border-radius: 3px; text-align: center; }
+  .cm-price { font: 700 22px/1 "KB Mono", "Courier New", monospace; letter-spacing: -0.03em; white-space: nowrap; }
+  .cm-car.under .cm-price { background: #000; color: #fff; padding: 5px 4px; border-radius: 3px; text-align: center; }
   .cm-what { min-width: 0; }
-  .cm-what .l1 { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .cm-what .l2 { margin-top: 2px; font-size: 11px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cm-what .l1 { font-size: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cm-what .l2 { margin-top: 3px; font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cm-flags { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 
   .cm-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 20px; }
-  .cm-alert { display: inline-flex; align-items: center; background: #000; color: #fff; font-weight: 700; font-size: 11px; padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
+  .cm-alert { display: inline-flex; align-items: center; background: #000; color: #fff; font-weight: 700; font-size: 13px; padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
 </style>
 
 {% comment %} One model's column: col (from the bridge). {% endcomment %}
@@ -119,7 +119,7 @@
       {% else %}{% render "cm_suv" %}{% endif %}
     </div>
     <div class="cm-trend">
-      <div class="cm-label" style="font-size: 10px">Lowest price · 30 days</div>
+      <div class="cm-label" style="font-size: 12px">Lowest price · 30 days</div>
       {% if col.trend.points %}
         <svg width="{{ col.trend.w }}" height="{{ col.trend.h }}" viewBox="0 0 {{ col.trend.w }} {{ col.trend.h }}">
           <polyline points="{{ col.trend.points }}" fill="none" stroke="#000" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
@@ -145,13 +145,14 @@
     <div class="cm-car{% if c.under %} under{% endif %}">
       <span class="cm-price">{{ c.price_s }}</span>
       <div class="cm-what">
-        <div class="l1">{{ c.year_s }}{% if c.trim != "" %} {{ c.trim }}{% endif %}{% if c.colour != "" %} · {{ c.colour }}{% endif %}</div>
-        <div class="l2">{{ c.miles_s }}{% if c.miles_s != "" and c.place != "" %} · {% endif %}{{ c.place }}{% if c.away_s != "" %} · {{ c.away_s }}{% endif %}</div>
+        <div class="l1">{{ c.year_s }}{% if c.trim != "" %} {{ c.trim }}{% endif %}</div>
+        <div class="l2">{{ c.colour }}{% if c.colour != "" and c.miles_s != "" %} · {% endif %}{{ c.miles_s }}</div>
+        <div class="l2">{{ c.place }}{% if c.away_s != "" %} · {{ c.away_s }}{% endif %}</div>
       </div>
       <div class="cm-flags">
         {% if c.new %}<span class="cm-tag">NEW</span>{% endif %}
         {% if c.cut != "" %}<span class="cm-tag out">▼{{ c.cut }}</span>{% endif %}
-        {% if c.cpo and c.new != true and c.cut == "" %}<span class="cm-label" style="font-size: 9px">CPO</span>{% endif %}
+        {% if c.cpo and c.new != true and c.cut == "" %}<span class="cm-label" style="font-size: 12px">CPO</span>{% endif %}
       </div>
     </div>
     {% endfor %}
