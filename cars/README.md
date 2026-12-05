@@ -56,6 +56,21 @@ The listings don't say which packs a car has (Plus, Pilot and so on), so check t
 - **Your own pictures:** see [`images/README.md`](images/README.md). A picture of your own wins over the studio one.
 - **Which studio picture was used:** `docker compose logs bridges | grep "Studio picture"`. Polestar's server has six angles of the car; the bridge tries them all and keeps the widest outline, which is the side view.
 
+
+## Clean titles only
+
+Many cheap used Polestar 3s are lemon-law manufacturer buybacks, and auto.dev's listings don't say which. Your two Claude price watches, **Polestar 3 under $40K** and **Used Volvo EX90**, check each car's title history on the listing sites and keep a Google Sheet of the cars whose title is clean: **Car Market - Clean Title Cars** in Drive's *ReTerminal E1001 Assets* folder, with one tab per model. Each row has the VIN, the listing, where the title was checked and when.
+
+With `CARS_TITLE_SHEET` set, the screen shows **only cars whose VIN is on that sheet and which auto.dev still lists**. Anything else, lemons included, is left off. The big number becomes **CLEAN TITLE**, the count of those cars. A clean-title car that isn't among the 20 cheapest gets looked up by VIN, which costs one more call per model, so the default refresh is every 4 hours.
+
+To turn it on:
+
+1. In Google Sheets, open the sheet and choose **Share → General access → Anyone with the link → Viewer**. The bridge reads it as CSV and has no Google sign-in. The sheet holds only dealer listings, which are public anyway.
+2. In `larapaper/.env`, add `CARS_TITLE_SHEET=` followed by the sheet's link or ID.
+3. Run `docker compose up -d bridges`, then check `http://localhost:4575/health`: `title_sheet` shows how many cars each tab had.
+
+If the sheet can't be read, the screen keeps using the last copy for up to 3 days. The sheet is only as current as the watches: they re-check each car every few days and drop sold ones.
+
 ## Settings (`larapaper/.env`)
 
 | Variable | Default | |
@@ -64,10 +79,12 @@ The listings don't say which packs a car has (Plus, Pilot and so on), so check t
 | `CARS_PACKS` | `Polestar 3: Pilot + Plus` | Packs a car must have, per model, models separated by `;`. A car counts if its trim names every pack, or is a trim that has them all as standard (Polestar 3 Launch Edition). Empty shows every car |
 | `CARS_DRIVETRAIN` | `Volvo EX90: AWD` | Drivetrain a car must have, per model, models separated by `;` (`AWD`, `RWD`, `FWD`). Empty allows any |
 | `CARS_ACCIDENTS` | `none` | `none`: only cars whose history reports no accidents; cars with no history are left out. `unknown-ok`: leave out only cars with a reported accident. `any`: no check |
+| `CARS_TITLE_SHEET` | (empty) | The clean-title sheet's link or ID; when set, only cars on it are shown |
+| `CARS_TITLE_TABS` | `polestar-3=Polestar 3; volvo-ex90=EX90` | Which tab holds which model |
 | `CARS_CONDITION` | `used` | `used` (includes certified), `cpo` (certified only) or `all` (new too) |
 | `CARS_ZIP`, `CARS_DISTANCE` | (empty) | Search near a ZIP within this many miles. Empty means the whole US |
 | `CARS_MIN_PRICE` | 15000 | Ignore listings priced below this (dealers' placeholder prices) |
-| `CARS_REFRESH_MINUTES` | 180 | How often to check (at least 60). Shorter uses more of the free allowance |
+| `CARS_REFRESH_MINUTES` | 240 | How often to check (at least 60). Shorter uses more of the free allowance |
 | `CARS_MONTHLY_CALLS` | 900 | Stop calling auto.dev after this many calls in a month |
 | `CARS_NEW_HOURS` | 48 | How long a new listing is marked **NEW** |
 | `CARS_STUDIO` | `on` | `off` to skip the makers' studio pictures |

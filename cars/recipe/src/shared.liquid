@@ -105,7 +105,7 @@
       <div class="cm-make">{{ col.make }}</div>
       <div class="cm-model">{{ col.model }}</div>
     </div>
-    <div class="cm-count"><b>{{ col.count_s }}</b><span>FOR SALE</span></div>
+    <div class="cm-count"><b>{{ col.count_s }}</b><span>{% if col.checked %}CLEAN TITLE{% else %}FOR SALE{% endif %}</span></div>
   </div>
   <div class="cm-sub">
     <span>From <span class="lo">{{ col.low }}</span></span>
@@ -138,7 +138,7 @@
     <span class="cm-label" style="font-weight: 400">{% if col.budget != "" %}<b style="background:#000;color:#fff;padding:1px 3px;border-radius:2px">$</b> = under {{ col.budget }}{% endif %}{% if col.more > 0 %}{% if col.budget != "" %} · {% endif %}+{{ col.more }} more{% endif %}</span>
   </div>
   {% if col.rows == empty %}
-    <div class="cm-empty" style="padding: 10px"><div style="font-size: 18px; font-weight: 700">None for sale right now</div></div>
+    <div class="cm-empty" style="padding: 10px"><div style="font-size: 18px; font-weight: 700">{% if col.checked %}No clean-title cars listed right now{% else %}None for sale right now{% endif %}</div>{% if col.checked %}<div style="font-size: 13px; font-weight: 500">{{ col.sheet_count }} on the clean-title sheet · {{ col.listed_s }} listed</div>{% endif %}</div>
   {% else %}
   <div>
     {% for c in col.rows %}
