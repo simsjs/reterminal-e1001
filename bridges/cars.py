@@ -26,7 +26,11 @@ Environment:
     CARS_REFRESH_MINUTES    default 180 (minimum 60). 2 models x 8 a day = ~480 calls a month
     CARS_MONTHLY_CALLS      stop calling auto.dev after this many calls in a month, default 900
     CARS_NEW_HOURS          a car counts as NEW for this long after it first shows up, default 48
-    CARS_PHOTOS             "on" (default): with no picture of your own, use the cheapest car's photo
+    CARS_STUDIO             "on" (default): download each model's official studio side view (Polestar's
+                            and Volvo's own image servers) once and use it as the column's picture
+    CARS_PICTURES           other studio pictures to try, e.g. "volvo-ex90=https://...png"; several URLs for
+                            one model are separated by "|" and the widest side view wins; models by ";"
+    CARS_PHOTOS             "on" (default): with neither of those, use the cheapest car's listing photo
     CARS_IMAGES_DIR         your own pictures, default /app/images/cars (cars/images on the Pi,
                             out of git), named after the model, e.g. polestar-3.png, volvo-ex90.jpg
     CARS_DEMO               "1" to serve made-up listings without the API
@@ -69,6 +73,7 @@ ZIP = setting("CARS", "ZIP").strip()
 DISTANCE = setting("CARS", "DISTANCE").strip()
 NEW_HOURS = int(setting("CARS", "NEW_HOURS", "48") or 48)
 PHOTOS = (setting("CARS", "PHOTOS", "on") or "on").strip().lower() in ("1", "on", "true", "yes")
+STUDIO = (setting("CARS", "STUDIO", "on") or "on").strip().lower() in ("1", "on", "true", "yes")
 IMAGES_DIR = Path(setting("CARS", "IMAGES_DIR", "/app/images/cars"))
 DATA_DIR = Path(setting("CARS", "DATA_DIR", "/data/cars"))
 DEMO = flag("CARS", "DEMO")
@@ -88,7 +93,7 @@ API = "https://api.auto.dev/listings"
 PAGE = 20           # the free plan's largest page
 ROWS = 6            # cars listed per column
 TREND_DAYS = 30
-PHOTO_W, PHOTO_H = 168, 100
+PHOTO_W, PHOTO_H = 164, 96   # inside the 2 px border of the 168 x 100 box
 DROP_DAYS = 7       # how long a price cut stays marked
 
 
@@ -300,6 +305,129 @@ class Memory:
 
 
 # ── Pictures ──
+# The makers' own studio renders, on transparent backgrounds. Polestar's image server has six angles
+# of each car (0-5); the bridge tries them all and keeps the side view (the widest outline). Volvo's
+# media site names its side view outright.
+_P3 = "https://car-images.polestar.com/359/2025/summary-uncrop/EE/70700/_/RP0000/31/001150/_/_/XPFWHE/1/000179/default/{n}.png?q=80&w=1600"
+STUDIO_DEFAULTS: dict[str, list[str]] = {
+    "polestar-3": [_P3.format(n=n) for n in range(6)],
+    "volvo-ex90": [
+        "https://wizz.volvocars.com/images/2027/536/exterior/studioProportional/left/transparent_exterior-studioProportional-left_1CB49AC8EA5D4E1C7C26330E61F6F7251DF5D979.png?client=pdps&w=1920",
+        "https://www.volvocars.com/images/cs/v3/assets/blt28ab7201175197d7/blt808d83c99bb864c2/69a5aa94618f16f038288422/exterior-studio-proportional-side-left_2.png?branch=prod_alias&quality=85&format=png&h=1080&iar=0&w=1920",
+    ],
+}
+
+
+def _studio_urls(key: str) -> list[str]:
+    extra: dict[str, list[str]] = {}
+    for part in setting("CARS", "PICTURES").split(";"):
+        k, _, urls = part.partition("=")
+        if k.strip() and urls.strip():
+            extra[k.strip().lower()] = [u.strip() for u in urls.split("|") if u.strip()]
+    return extra.get(key) or STUDIO_DEFAULTS.get(key, [])
+
+
+def _outline_box(im: Any) -> tuple[Any, tuple[int, int, int, int] | None]:
+    """The picture as RGBA and the box around the car: its opaque pixels, or failing that its non-white ones."""
+    from PIL import Image
+
+    im = im.convert("RGBA")
+    alpha = im.getchannel("A")
+    if alpha.getextrema()[0] < 250:
+        return im, alpha.point(lambda v: 255 if v > 40 else 0).getbbox()
+    gray = im.convert("L")
+    return im, gray.point(lambda v: 255 if v < 245 else 0).getbbox()
+
+
+def side_view_score(raw: bytes) -> float:
+    """How wide the car is for its height. A side view is the widest (about 3:1); front three-quarter
+    views are about 2:1, straight-on and top-down views narrower."""
+    from PIL import Image
+
+    _, box = _outline_box(Image.open(io.BytesIO(raw)))
+    if not box:
+        return 0.0
+    return (box[2] - box[0]) / max(1, box[3] - box[1])
+
+
+def eink_cutout(raw: bytes, w: int = PHOTO_W, h: int = PHOTO_H) -> str:
+    """A car on a transparent (or white) background: trimmed, fitted whole, dithered, and given a black
+    outline so a white or silver car still stands out from the white screen."""
+    from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps
+
+    im, box = _outline_box(ImageOps.exif_transpose(Image.open(io.BytesIO(raw))))
+    if box:
+        im = im.crop(box)
+    scale = min((w - 16) / im.width, (h - 12) / im.height)
+    im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), Image.Resampling.LANCZOS)
+    mask = im.getchannel("A").point(lambda v: 255 if v > 110 else 0)
+    flat = Image.new("RGBA", im.size, (255, 255, 255, 255))
+    flat.alpha_composite(im)
+    gray = ImageOps.autocontrast(flat.convert("L"), cutoff=1)
+    gray = ImageEnhance.Contrast(gray).enhance(1.35)
+    body = gray.convert("1").convert("L")                       # Floyd–Steinberg dithering
+    body = ImageChops.lighter(body, ImageChops.invert(mask))    # nothing outside the car
+    edge = ImageChops.subtract(mask.filter(ImageFilter.MaxFilter(5)), mask)  # a 2 px ring around it
+    body = ImageChops.darker(body, ImageChops.invert(edge))
+    canvas = Image.new("L", (w, h), 255)
+    # Sit the car on the bottom of the box, like the other pictures, with a little room to spare.
+    canvas.paste(body, ((w - body.width) // 2, h - body.height - 6 if body.height < h - 8 else (h - body.height) // 2))
+    bw = canvas.point(lambda v: 255 if v > 127 else 0).convert("1")
+    buf = io.BytesIO()
+    bw.save(buf, format="PNG", optimize=True)
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+_studio_failed: dict[str, datetime] = {}
+
+
+async def studio_picture(client: httpx.AsyncClient | None, key: str) -> str:
+    """The model's studio side view as e-ink, downloaded and converted once, then kept in /data/cars/pictures."""
+    urls = _studio_urls(key)
+    if not (STUDIO and urls):
+        return ""
+    import hashlib
+
+    tag = hashlib.sha1("\n".join(urls).encode()).hexdigest()[:10]
+    path = DATA_DIR / "pictures" / f"{key}-{tag}.txt"
+    ck = f"studio:{path}"
+    if ck in _photo_cache:
+        return _photo_cache[ck]
+    if path.exists():
+        _photo_cache[ck] = path.read_text()
+        return _photo_cache[ck]
+    if not client:
+        return ""
+    failed = _studio_failed.get(key)
+    if failed and datetime.now(TZ) - failed < timedelta(hours=12):
+        return ""
+    best: tuple[float, bytes, str] | None = None
+    accept = {"Accept": "image/png,image/webp;q=0.9,image/jpeg;q=0.8,*/*;q=0.5"}
+    for url in urls:
+        try:
+            r = await client.get(url, timeout=30, headers=accept)
+            r.raise_for_status()
+            score = await asyncio.to_thread(side_view_score, r.content)
+            log.info("Studio picture %s: %s (width %.2f x height)", key, url.split("?")[0][-40:], score)
+            if not best or score > best[0]:
+                best = (score, r.content, url)
+        except Exception as err:
+            log.info("Studio picture %s: could not use %s (%s)", key, url.split("?")[0][-40:], err)
+    if not best or best[0] < 1.6:
+        log.warning("No usable studio picture for %s; trying again in 12 hours", key)
+        _studio_failed[key] = datetime.now(TZ)
+        return ""
+    src = await asyncio.to_thread(eink_cutout, best[1])
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for old in path.parent.glob(f"{key}-*.txt"):
+            old.unlink()
+        path.write_text(src)
+    except Exception as err:
+        log.warning("Could not save %s: %s", path, err)
+    log.info("Using studio picture for %s: %s", key, best[2].split("?")[0])
+    _photo_cache[ck] = src
+    return src
 _photo_cache: dict[str, str] = {}
 IMG_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
 
@@ -347,11 +475,14 @@ async def picture(client: httpx.AsyncClient | None, s: dict[str, Any], cheapest:
         ck = f"own:{own}:{own.stat().st_mtime}"
         if ck not in _photo_cache:
             try:
-                _photo_cache[ck] = await asyncio.to_thread(eink_photo, own.read_bytes(), own=True)
+                _photo_cache[ck] = await asyncio.to_thread(eink_cutout, own.read_bytes())
             except Exception as err:
                 log.warning("Could not load %s: %s", own, err)
                 _photo_cache[ck] = ""
         return {"src": _photo_cache[ck], "w": PHOTO_W, "h": PHOTO_H, "own": True} if _photo_cache[ck] else None
+    studio = await studio_picture(client, s["key"])
+    if studio:
+        return {"src": studio, "w": PHOTO_W, "h": PHOTO_H, "own": True}
     if not (PHOTOS and client and cheapest and cheapest.get("photo_url")):
         return None
     url = cheapest["photo_url"]
@@ -363,8 +494,9 @@ async def picture(client: httpx.AsyncClient | None, s: dict[str, Any], cheapest:
         except Exception as err:
             log.info("No photo for %s (%s)", cheapest["vin"], err)
             _photo_cache[url] = ""
-        while len(_photo_cache) > 30:
-            _photo_cache.pop(next(iter(_photo_cache)))
+        listing_urls = [k for k in _photo_cache if not k.startswith(("own:", "studio:"))]
+        for k in listing_urls[:-30]:
+            _photo_cache.pop(k, None)
     return {"src": _photo_cache[url], "w": PHOTO_W, "h": PHOTO_H, "own": False} if _photo_cache[url] else None
 
 
@@ -509,7 +641,7 @@ class Source:
                     _demo_flags(cars)
                 if cars:
                     self.mem.note_low(s["key"], min(c["price"] for c in cars), now)
-                pic = await picture(None if DEMO else client, s, min(cars, key=lambda c: c["price"]) if cars else None)
+                pic = await picture(client, s, min(cars, key=lambda c: c["price"]) if cars else None)
                 columns.append(build_column(s, cars, total, self.mem, now, pic))
                 log.info("Refreshed %s: %s for sale, lowest %s", s["label"], columns[-1]["count_s"], columns[-1]["low"])
         self.mem.save()

@@ -7,11 +7,11 @@ A full-screen LaraPaper recipe for the E1001 that watches the used market for th
 Each model gets a column with:
 
 - **How many are for sale** and the **lowest price**, with a tag for how many are under your budget (the Polestar 3's is $45k; set your own in `CARS_SEARCHES`).
-- **A picture:** your own if you've added one, otherwise the cheapest car's own listing photo in black and white.
+- **A picture of the car:** Polestar's and Volvo's own studio side views, turned into black and white with an outline so the car stands out whatever its colour. The bridge downloads them once and keeps them in the `cars` volume; they stay out of git.
 - **The lowest price over the last 30 days** as a line, with how much it has moved. It fills in a day at a time, starting the day you turn the screen on.
 - **The six cheapest cars:** price, year, trim, colour, miles, where it is and how far from home. Prices under your budget are printed white on black. **NEW** marks a car that showed up in the last two days, and **▼$1.5k** marks a price cut in the last week. **CPO** means certified pre-owned.
 
-The preview uses made-up listings.
+The preview uses made-up listings and a plain drawing in place of the studio pictures.
 
 ## How it works
 
@@ -53,7 +53,8 @@ The listings don't say which packs a car has (Plus, Pilot and so on), so check t
 
 - **Raw panel data:** `http://localhost:4575/cars.json`
 - **Status, and this month's API calls:** `http://localhost:4575/health`
-- **Your own pictures:** see [`images/README.md`](images/README.md).
+- **Your own pictures:** see [`images/README.md`](images/README.md). A picture of your own wins over the studio one.
+- **Which studio picture was used:** `docker compose logs bridges | grep "Studio picture"`. Polestar's server has six angles of the car; the bridge tries them all and keeps the widest outline, which is the side view.
 
 ## Settings (`larapaper/.env`)
 
@@ -66,7 +67,9 @@ The listings don't say which packs a car has (Plus, Pilot and so on), so check t
 | `CARS_REFRESH_MINUTES` | 180 | How often to check (at least 60). Shorter uses more of the free allowance |
 | `CARS_MONTHLY_CALLS` | 900 | Stop calling auto.dev after this many calls in a month |
 | `CARS_NEW_HOURS` | 48 | How long a new listing is marked **NEW** |
-| `CARS_PHOTOS` | `on` | `off` to skip the cheapest car's photo |
+| `CARS_STUDIO` | `on` | `off` to skip the makers' studio pictures |
+| `CARS_PICTURES` | (empty) | Other studio pictures to try, e.g. `volvo-ex90=https://...png`. Several for one model go with `\|` between them (the widest side view wins), models with `;` |
+| `CARS_PHOTOS` | `on` | With no studio picture, use the cheapest car's listing photo; `off` to skip it |
 | `CARS_DEMO` | 0 | `1` shows made-up listings |
 
 "mi away" is measured from `WEATHER_LAT` / `WEATHER_LON`; set `CARS_HOME_LAT` / `CARS_HOME_LON` to measure from somewhere else.
