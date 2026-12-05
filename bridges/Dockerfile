@@ -2,7 +2,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY *.py ./
+COPY *.py zips.csv ./
 # Each screen that keeps logins or history has its own named volume under /data.
 # Created here and owned by nobody so new volumes start out writable.
 RUN mkdir -p /data/dominion /data/strava /data/polestar /data/cars && chown nobody /data/dominion /data/strava /data/polestar /data/cars
