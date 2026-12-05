@@ -12,3 +12,5 @@ The name is the model from `CARS_SEARCHES` in lower case, with dashes for spaces
 Without a picture of your own, the screen uses Polestar's and Volvo's own studio side views (downloaded once by the bridge), then the cheapest car's listing photo, and failing all of those a plain drawing of an SUV. A PNG with a transparent background works best: the bridge gives the car a black outline.
 
 These files stay out of git. After adding one, run `docker compose restart bridges`.
+
+A picture that's already converted to pure black and white and no bigger than 164 × 96 is used exactly as it is.
