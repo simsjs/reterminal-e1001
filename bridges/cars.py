@@ -24,6 +24,9 @@ Environment:
                             pack, or is a trim that comes with them all (Polestar 3 Launch Edition). Empty = any car
     CARS_DRIVETRAIN         drivetrain per model: "Make Model: AWD", models separated by ";".
                             Default "Volvo EX90: AWD". Empty = any drivetrain
+    CARS_ACCIDENTS          "none" (default): only cars whose history reports no accidents (cars with no
+                            history are left out); "unknown-ok": leave out only cars with a reported
+                            accident; "any": no accident check
     CARS_CONDITION          used (default, includes certified), cpo (certified only) or all
     CARS_MIN_PRICE          ignore listings priced below this, default 15000 (placeholder prices)
     CARS_ZIP, CARS_DISTANCE search near a ZIP within this many miles; empty = all of the US (default)
@@ -85,6 +88,7 @@ STUDIO = (setting("CARS", "STUDIO", "on") or "on").strip().lower() in ("1", "on"
 IMAGES_DIR = Path(setting("CARS", "IMAGES_DIR", "/app/images/cars"))
 DATA_DIR = Path(setting("CARS", "DATA_DIR", "/data/cars"))
 DEMO = flag("CARS", "DEMO")
+ACCIDENTS = (setting("CARS", "ACCIDENTS", "none") or "none").strip().lower()
 
 
 def _float(v: str) -> float | None:
@@ -282,6 +286,12 @@ def normalise(item: dict[str, Any], s: dict[str, Any]) -> dict[str, Any] | None:
     if not vin or not price or price < MIN_PRICE:
         return None
     if branded(item):
+        return None
+    hist = item.get("history") if isinstance(item.get("history"), dict) else {}
+    crashes = hist.get("accidentCount")
+    if ACCIDENTS == "none" and crashes != 0:
+        return None
+    if ACCIDENTS == "unknown-ok" and (crashes or hist.get("accidents")):
         return None
     drive = str(_get(item, "vehicle.drivetrain") or "").upper()
     if s.get("drivetrain") and drive != s["drivetrain"]:
@@ -719,6 +729,8 @@ class Source:
         }
         if s.get("drivetrain"):
             p["vehicle.drivetrain"] = s["drivetrain"]
+        if ACCIDENTS == "none":
+            p["history.accidentCount"] = 0
         if CONDITION == "cpo":
             p["retailListing.cpo"] = "true"
         elif CONDITION != "all":
@@ -747,7 +759,7 @@ class Source:
         headers = {"User-Agent": "reterminal-e1001 (personal e-paper display)", "Accept": "application/json"}
         async with httpx.AsyncClient(timeout=30, headers=headers, follow_redirects=True) as client:
             for s in SEARCHES:
-                self.mem.reset_if_changed(s["key"], "+".join(s.get("packs", [])) + ("/" + s["drivetrain"] if s.get("drivetrain") else ""))
+                self.mem.reset_if_changed(s["key"], "+".join(s.get("packs", [])) + ("/" + s["drivetrain"] if s.get("drivetrain") else "") + "/accidents-" + ACCIDENTS)
                 trims = None if DEMO else await self._trims(client, s, now)
                 if DEMO:
                     cars, total = _demo(s, self.mem, now)
@@ -766,6 +778,10 @@ class Source:
                     items = body.get("data") or []
                     cars = [c for c in (normalise(i, s) for i in items) if c]
                     total = body.get("total") if isinstance(body.get("total"), int) else None
+                    if len(items) < PAGE:
+                        # Everything came in one page, so count what passed the checks here;
+                        # auto.dev's total can include cars its own filters then leave out.
+                        total = len(cars)
                     if not items:
                         log.info("%s: no listings. If that seems wrong, check how auto.dev names the model "
                                  "(CARS_SEARCHES uses \"Make Model\").", s["label"])

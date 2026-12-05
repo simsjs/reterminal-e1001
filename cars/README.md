@@ -63,6 +63,7 @@ The listings don't say which packs a car has (Plus, Pilot and so on), so check t
 | `CARS_SEARCHES` | `Polestar 3:45000, Volvo EX90` | The two models, left then right, each "Make Model" with an optional `:budget` |
 | `CARS_PACKS` | `Polestar 3: Pilot + Plus` | Packs a car must have, per model, models separated by `;`. A car counts if its trim names every pack, or is a trim that has them all as standard (Polestar 3 Launch Edition). Empty shows every car |
 | `CARS_DRIVETRAIN` | `Volvo EX90: AWD` | Drivetrain a car must have, per model, models separated by `;` (`AWD`, `RWD`, `FWD`). Empty allows any |
+| `CARS_ACCIDENTS` | `none` | `none`: only cars whose history reports no accidents; cars with no history are left out. `unknown-ok`: leave out only cars with a reported accident. `any`: no check |
 | `CARS_CONDITION` | `used` | `used` (includes certified), `cpo` (certified only) or `all` (new too) |
 | `CARS_ZIP`, `CARS_DISTANCE` | (empty) | Search near a ZIP within this many miles. Empty means the whole US |
 | `CARS_MIN_PRICE` | 15000 | Ignore listings priced below this (dealers' placeholder prices) |
@@ -80,5 +81,6 @@ The listings don't say which packs a car has (Plus, Pilot and so on), so check t
 
 - If a column says **None for sale** when you know there are some, auto.dev may name the model differently. The bridge log says so; try e.g. `Polestar Polestar 3` in `CARS_SEARCHES`.
 - **Packs:** auto.dev only knows the packs a car has when they're in its trim name. A Polestar 3 listed as plain "Long Range Dual Motor" may still have Pilot and Plus, but it won't show; check the bigger listing sites now and then. The list of trims costs one extra call per model a day.
+- **Accidents:** "no accidents" means none reported in the history auto.dev has. That isn't a guarantee, so the Carfax is still worth reading.
 - **Branded titles:** auto.dev's listings say nothing about the title (salvage, rebuilt, flood, lemon buyback). The screen leaves out a car only when its trim or listing address says so, so check the Carfax before you buy.
 - With a budget, the "under" count is exact unless all 20 cheapest cars are under it, in which case it shows "20+".

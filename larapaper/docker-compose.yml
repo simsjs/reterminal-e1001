@@ -106,6 +106,7 @@ services:
       - CARS_SEARCHES=${CARS_SEARCHES:-Polestar 3:45000, Volvo EX90}
       - "CARS_PACKS=${CARS_PACKS-Polestar 3: Pilot + Plus}"
       - "CARS_DRIVETRAIN=${CARS_DRIVETRAIN-Volvo EX90: AWD}"
+      - CARS_ACCIDENTS=${CARS_ACCIDENTS:-none}
       - CARS_CONDITION=${CARS_CONDITION:-used}
       - CARS_MIN_PRICE=${CARS_MIN_PRICE:-15000}
       - CARS_ZIP=${CARS_ZIP:-}
