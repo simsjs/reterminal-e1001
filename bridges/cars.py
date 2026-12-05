@@ -462,7 +462,9 @@ def _outline_box(im: Any) -> tuple[Any, tuple[int, int, int, int] | None]:
     im = im.convert("RGBA")
     alpha = im.getchannel("A")
     if alpha.getextrema()[0] < 250:
-        return im, alpha.point(lambda v: 255 if v > 40 else 0).getbbox()
+        # Only the solid car: makers' renders add a soft, half-see-through floor shadow,
+        # which would otherwise dither into a dark smudge under the car.
+        return im, alpha.point(lambda v: 255 if v > SOLID else 0).getbbox()
     gray = im.convert("L")
     return im, gray.point(lambda v: 255 if v < 245 else 0).getbbox()
 
@@ -476,6 +478,9 @@ def side_view_score(raw: bytes) -> float:
     if not box:
         return 0.0
     return (box[2] - box[0]) / max(1, box[3] - box[1])
+
+
+SOLID = 230   # transparency cut-off: pixels more opaque than this are the car, the rest is shadow
 
 
 def _already_eink(im: Any, w: int, h: int) -> bool:
@@ -509,7 +514,7 @@ def eink_cutout(raw: bytes, w: int = PHOTO_W, h: int = PHOTO_H) -> str:
         im = im.crop(box)
     scale = min((w - 16) / im.width, (h - 12) / im.height)
     im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), Image.Resampling.LANCZOS)
-    mask = im.getchannel("A").point(lambda v: 255 if v > 110 else 0)
+    mask = im.getchannel("A").point(lambda v: 255 if v > SOLID else 0)
     flat = Image.new("RGBA", im.size, (255, 255, 255, 255))
     flat.alpha_composite(im)
     gray = ImageOps.autocontrast(flat.convert("L"), cutoff=1)
