@@ -43,8 +43,8 @@ Environment:
                             at most 4 calls x 6 a day = ~720 a month
     CARS_MONTHLY_CALLS      stop calling auto.dev after this many calls in a month, default 900
     CARS_NEW_HOURS          a car counts as NEW for this long after it first shows up, default 48
-    CARS_STUDIO             "on" (default): download each model's official studio side view (Polestar's
-                            and Volvo's own image servers) once and use it as the column's picture
+    CARS_STUDIO             "on" (default): download each model's official studio side view once and use it
+                            as the column's picture (Polestar only; Volvo's servers refuse the bridge)
     CARS_PICTURES           other studio pictures to try, e.g. "volvo-ex90=https://...png"; several URLs for
                             one model are separated by "|" and the widest side view wins; models by ";"
     CARS_PHOTOS             "on" (default): with neither of those, use the cheapest car's listing photo
@@ -435,14 +435,10 @@ class Memory:
 # ── Pictures ──
 # The makers' own studio renders, on transparent backgrounds. Polestar's image server has six angles
 # of each car (0-5); the bridge tries them all and keeps the side view (the widest outline). Volvo's
-# media site names its side view outright.
+# image servers refuse the bridge (403), so the EX90 has no download: put volvo-ex90.png in cars/images.
 _P3 = "https://car-images.polestar.com/359/2025/summary-uncrop/EE/70700/_/RP0000/31/001150/_/_/XPFWHE/1/000179/default/{n}.png?q=80&w=1600"
 STUDIO_DEFAULTS: dict[str, list[str]] = {
     "polestar-3": [_P3.format(n=n) for n in range(6)],
-    "volvo-ex90": [
-        "https://wizz.volvocars.com/images/2027/536/exterior/studioProportional/left/transparent_exterior-studioProportional-left_1CB49AC8EA5D4E1C7C26330E61F6F7251DF5D979.png?client=pdps&w=1920",
-        "https://www.volvocars.com/images/cs/v3/assets/blt28ab7201175197d7/blt808d83c99bb864c2/69a5aa94618f16f038288422/exterior-studio-proportional-side-left_2.png?branch=prod_alias&quality=85&format=png&h=1080&iar=0&w=1920",
-    ],
 }
 
 
