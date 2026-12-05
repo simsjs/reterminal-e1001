@@ -7,7 +7,7 @@ A full-screen LaraPaper recipe for the E1001 that watches the used market for th
 Each model gets a column with:
 
 - **How many are for sale** and the **lowest price**, with a tag for how many are under your budget (the Polestar 3's is $45k; set your own in `CARS_SEARCHES`).
-- **A picture of the car:** Polestar's and Volvo's own studio side views, turned into black and white with an outline so the car stands out whatever its colour. The bridge downloads them once and keeps them in the `cars` volume; they stay out of git.
+- **A picture of the car:** your own picture from `cars/images` (see its README) if there is one. Otherwise, for the Polestar 3, Polestar's own studio side view, turned into black and white with an outline so the car stands out whatever its colour; the bridge downloads it once and keeps it in the `cars` volume. Volvo's image servers refuse the bridge, so the EX90 needs a picture in `cars/images`.
 - **The lowest price over the last 30 days** as a line, with how much it has moved. It fills in a day at a time, starting the day you turn the screen on.
 - **The three cheapest cars:** price, year, trim, colour, miles, where it is and how far from home. Prices under your budget are printed white on black. **NEW** marks a car that showed up in the last two days, and **▼$1.5k** marks a price cut in the last week. **CPO** means certified pre-owned.
 
