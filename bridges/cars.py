@@ -31,6 +31,8 @@ Environment:
                             Polestar 3 and EX90 watches. When set, the screen shows only cars whose VIN is on it.
                             The sheet must be viewable by anyone with the link (the bridge reads it as CSV)
     CARS_TITLE_TABS         which tab holds which model, default "polestar-3=Polestar 3; volvo-ex90=EX90"
+    CARS_SHEET_FALLBACK     "on" (default): a clean-title car auto.dev doesn't list is shown from the sheet's own
+                            details, if a watch re-checked its listing within CARS_SHEET_MAX_AGE_DAYS (default 4)
     CARS_CONDITION          used (default, includes certified), cpo (certified only) or all
     CARS_MIN_PRICE          ignore listings priced below this, default 15000 (placeholder prices)
     CARS_ZIP, CARS_DISTANCE search near a ZIP within this many miles; empty = all of the US (default)
@@ -95,6 +97,8 @@ IMAGES_DIR = Path(setting("CARS", "IMAGES_DIR", "/app/images/cars"))
 DATA_DIR = Path(setting("CARS", "DATA_DIR", "/data/cars"))
 DEMO = flag("CARS", "DEMO")
 ACCIDENTS = (setting("CARS", "ACCIDENTS", "none") or "none").strip().lower()
+SHEET_FALLBACK = (setting("CARS", "SHEET_FALLBACK", "on") or "on").strip().lower() in ("1", "on", "true", "yes")
+SHEET_MAX_AGE = int(setting("CARS", "SHEET_MAX_AGE_DAYS", "4") or 4)
 _sheet = setting("CARS", "TITLE_SHEET").strip()
 _m = re.search(r"/d/([A-Za-z0-9_-]{20,})", _sheet)
 TITLE_SHEET = _m.group(1) if _m else _sheet
@@ -293,25 +297,42 @@ def _where(item: dict[str, Any], lon: Any, lat: Any) -> tuple[Any, Any]:
     return (pt[1], pt[0]) if pt else (lon, lat)
 
 
-def normalise(item: dict[str, Any], s: dict[str, Any]) -> dict[str, Any] | None:
-    """One auto.dev listing -> the fields the screen uses, or None if it isn't a usable listing."""
+def reject_reason(item: dict[str, Any], s: dict[str, Any], trusted: bool = False) -> str | None:
+    """Why a listing can't go on the screen, or None if it can. "Trusted" listings are the clean-title
+    sheet's cars, which the price watches already checked: for those a missing accident history or
+    a trim name that doesn't spell out the packs isn't held against them, only a reported problem is."""
     vin = _get(item, "vehicle.vin", "vin")
     price = _get(item, "retailListing.price")
-    if not vin or not price or price < MIN_PRICE:
-        return None
+    if not vin or not price:
+        return "no price"
+    if price < MIN_PRICE:
+        return "price below CARS_MIN_PRICE"
     if branded(item):
-        return None
+        return "branded title"
     hist = item.get("history") if isinstance(item.get("history"), dict) else {}
     crashes = hist.get("accidentCount")
-    if ACCIDENTS == "none" and crashes != 0:
-        return None
-    if ACCIDENTS == "unknown-ok" and (crashes or hist.get("accidents")):
-        return None
+    if trusted:
+        if ACCIDENTS != "any" and (crashes or hist.get("accidents")):
+            return "accident reported"
+    else:
+        if ACCIDENTS == "none" and crashes != 0:
+            return "accident reported or no accident history"
+        if ACCIDENTS == "unknown-ok" and (crashes or hist.get("accidents")):
+            return "accident reported"
     drive = str(_get(item, "vehicle.drivetrain") or "").upper()
-    if s.get("drivetrain") and drive != s["drivetrain"]:
+    if s.get("drivetrain") and drive != s["drivetrain"] and not (trusted and not drive):
+        return f"drivetrain {drive or 'not listed'}"
+    if not trusted and not has_packs(" ".join(str(_get(item, f) or "") for f in ("vehicle.trim", "vehicle.series", "retailListing.vdp")).replace("-", " "), s):
+        return "trim doesn't show the packs"
+    return None
+
+
+def normalise(item: dict[str, Any], s: dict[str, Any], trusted: bool = False) -> dict[str, Any] | None:
+    """One auto.dev listing -> the fields the screen uses, or None if it isn't a usable listing."""
+    if reject_reason(item, s, trusted):
         return None
-    if not has_packs(" ".join(str(_get(item, f) or "") for f in ("vehicle.trim", "vehicle.series", "retailListing.vdp")).replace("-", " "), s):
-        return None
+    vin = _get(item, "vehicle.vin", "vin")
+    price = _get(item, "retailListing.price")
     loc = item.get("location") if isinstance(item.get("location"), list) else [None, None]
     lon, lat = (loc + [None, None])[:2]
     city, state = _get(item, "retailListing.city") or "", _get(item, "retailListing.state") or ""
@@ -761,8 +782,13 @@ def _demo_flags(cars: list[dict[str, Any]]) -> None:
 
 
 # ── The clean-title sheet ──
-async def read_title_sheet(client: httpx.AsyncClient, tab: str) -> set[str]:
-    """The VINs on one tab of the clean-title sheet, read through Google's CSV export
+def _num(v: str) -> int | None:
+    digits = re.sub(r"[^\d]", "", v or "")
+    return int(digits) if digits else None
+
+
+async def read_title_sheet(client: httpx.AsyncClient, tab: str) -> dict[str, dict[str, Any]]:
+    """The cars on one tab of the clean-title sheet, by VIN, read through Google's CSV export
     (works when the sheet is viewable by anyone with the link)."""
     import csv
 
@@ -774,25 +800,32 @@ async def read_title_sheet(client: httpx.AsyncClient, tab: str) -> set[str]:
     r.raise_for_status()
     rows = list(csv.reader(io.StringIO(r.text)))
     if not rows:
-        return set()
+        return {}
     head = [h.strip().lower() for h in rows[0]]
     col = head.index("vin") if "vin" in head else 0
     title_col = head.index("title") if "title" in head else None
-    vins = set()
+    cars: dict[str, dict[str, Any]] = {}
     for row in rows[1:]:
         if col >= len(row):
             continue
         if title_col is not None and title_col < len(row) and row[title_col].strip() and row[title_col].strip().lower() != "clean":
             continue
         m = VIN_RE.search(row[col].strip().upper())
-        if m:
-            vins.add(m.group(0))
-    return vins
+        if not m:
+            continue
+        cell = {h: (row[i].strip() if i < len(row) else "") for i, h in enumerate(head)}
+        cars[m.group(0)] = {
+            "price": _num(cell.get("price", "")), "miles": _num(cell.get("miles", "")),
+            "year": _num(cell.get("year", "")), "trim": cell.get("trim", ""), "colour": cell.get("color", ""),
+            "place": cell.get("city, state", ""), "checked": cell.get("last checked", ""),
+            "cpo": "certified pre-owned" in cell.get("packs", "").lower() and "not certified" not in cell.get("packs", "").lower(),
+        }
+    return cars
 
 
 # ── Live data ──
 class Source:
-    async def _clean_vins(self, client: httpx.AsyncClient, s: dict[str, Any], now: datetime) -> set[str] | None:
+    async def _clean_vins(self, client: httpx.AsyncClient, s: dict[str, Any], now: datetime) -> dict[str, dict[str, Any]] | None:
         """The model's VINs from the clean-title sheet, or None when no sheet is set up. If the sheet
         can't be read, the last copy that was read (kept for up to 3 days) is used."""
         if not TITLE_SHEET:
@@ -800,39 +833,79 @@ class Source:
         tab = TITLE_TABS.get(s["key"])
         if not tab:
             log.warning("CARS_TITLE_TABS has no tab for %s; showing none of its cars", s["label"])
-            return set()
+            return {}
         store = self.mem.data.setdefault("title_sheet", {})
         try:
-            vins = await read_title_sheet(client, tab)
-            store[s["key"]] = {"at": now.isoformat(), "vins": sorted(vins)}
-            log.info("%s: %d cars with a clean title on the sheet", s["label"], len(vins))
-            return vins
+            rows = await read_title_sheet(client, tab)
+            store[s["key"]] = {"at": now.isoformat(), "vins": sorted(rows), "rows": rows}
+            log.info("%s: %d cars with a clean title on the sheet", s["label"], len(rows))
+            return rows
         except Exception as err:
             kept = store.get(s["key"])
             if kept and now - datetime.fromisoformat(kept["at"]) < timedelta(days=3):
                 log.warning("Could not read the clean-title sheet (%s); using the copy from %s", err, kept["at"][:16])
-                return set(kept["vins"])
+                return kept.get("rows") or {v: {} for v in kept["vins"]}
             raise RuntimeError(f"Could not read the clean-title sheet: {err}")
+
+    def _from_sheet(self, s: dict[str, Any], rows: dict[str, dict[str, Any]], have: set[str],
+                    now: datetime) -> list[dict[str, Any]]:
+        """Clean-title cars auto.dev doesn't have (or wouldn't look up), straight from the sheet, as long as
+        a watch re-checked the listing in the last few days. auto.dev doesn't carry every dealer."""
+        out = []
+        for vin, r in rows.items():
+            if vin in have or not r.get("price"):
+                continue
+            try:
+                age = (now.date() - datetime.fromisoformat(r.get("checked") or "").date()).days
+            except ValueError:
+                continue
+            if age > SHEET_MAX_AGE:
+                continue
+            out.append({"vin": vin, "price": r["price"], "year": r.get("year"), "trim": _trim(r.get("trim"), s["model"]),
+                        "colour": _colour(r.get("colour")), "miles": r.get("miles"), "cpo": bool(r.get("cpo")),
+                        "place": r.get("place") or "", "away": None, "dealer": "", "photo_url": None, "listed": None,
+                        "from_sheet": True})
+        if out:
+            self.diag.setdefault(s["key"], {})["from_sheet"] = len(out)
+            log.info("%s: %d clean-title cars shown from the sheet (not in auto.dev's listings)", s["label"], len(out))
+        return out
 
     async def _by_vin(self, client: httpx.AsyncClient, s: dict[str, Any], vins: list[str]) -> list[dict[str, Any]]:
         """Look up clean-title cars that weren't among the cheapest 20, by VIN, in one call."""
-        if not vins or self.mem.data.get("vin_lookup") == "unsupported":
+        diag = self.diag.setdefault(s["key"], {})
+        flag = self.mem.data.get("vin_lookup")
+        if flag == "unsupported" or (isinstance(flag, str) and flag.startswith("unsupported:")
+                                     and datetime.now(TZ).date().isoformat() < flag.split(":", 1)[1]):
+            diag["vin_lookup"] = "skipped (auto.dev refused it earlier; retried weekly)"
+            if flag == "unsupported":   # from an older version: try again from now on
+                self.mem.data["vin_lookup"] = None
+            else:
+                return []
+        if not vins:
             return []
         params = {"vin": ",".join(vins[:PAGE]), "limit": PAGE}
         r = await client.get(API, params=params, headers={"Authorization": f"Bearer {API_KEY}"})
         self.mem.count_call()
         if r.status_code == 400:
-            log.warning("auto.dev won't look up several VINs at once (%s); clean-title cars outside the cheapest 20 "
-                        "won't show", r.text[:200])
-            self.mem.data["vin_lookup"] = "unsupported"
+            log.warning("auto.dev won't look up several VINs at once (%s); trying again in a week", r.text[:200])
+            self.mem.data["vin_lookup"] = "unsupported:" + (datetime.now(TZ) + timedelta(days=7)).date().isoformat()
+            diag["vin_lookup"] = f"refused by auto.dev: {r.text[:120]}"
             return []
         r.raise_for_status()
         body = r.json()
         items = body.get("data") or []
         if isinstance(items, dict):
             items = [items]
-        found = [c for c in (normalise(i, s) for i in items) if c]
-        log.info("%s: looked up %d clean-title VINs, %d listed and passing the screen's checks", s["label"], len(vins), len(found))
+        found, reasons = [], {}
+        for i in items:
+            why = reject_reason(i, s, trusted=True)
+            if why:
+                reasons[why] = reasons.get(why, 0) + 1
+            else:
+                found.append(normalise(i, s, trusted=True))
+        diag.update(vin_lookup="ok", looked_up=len(vins[:PAGE]), returned=len(items), passed=len(found), dropped=reasons)
+        log.info("%s: looked up %d clean-title VINs: auto.dev returned %d, %d passed%s", s["label"], len(vins[:PAGE]),
+                 len(items), len(found), (" (dropped: " + ", ".join(f"{n} {k}" for k, n in reasons.items()) + ")") if reasons else "")
         return found
 
     def __init__(self) -> None:
@@ -840,6 +913,7 @@ class Source:
         self.error: str | None = None
         self.last_ok: datetime | None = None
         self.mem = Memory(DATA_DIR / ("demo.json" if DEMO else "state.json"))
+        self.diag: dict[str, dict[str, Any]] = {}   # per model: where the cars dropped out, for /health
 
     async def _trims(self, client: httpx.AsyncClient, s: dict[str, Any], now: datetime) -> list[str] | None:
         """The trim names that have the model's packs, from auto.dev's trim list. That list
@@ -931,14 +1005,21 @@ class Source:
                     elif items and not cars:
                         log.info("%s: %d listings, none usable; first one's keys: %s", s["label"], len(items), sorted(items[0]))
                 listed = total if total is not None else len(cars)
-                clean = _demo_clean(cars) if DEMO else await self._clean_vins(client, s, now)
+                rows = ({v: {} for v in _demo_clean(cars) or ()} if DEMO and TITLE_SHEET else
+                        None if DEMO else await self._clean_vins(client, s, now))
+                clean = set(rows) if rows is not None else None
                 if clean is not None:
+                    self.diag[s["key"]] = diag = {"sheet": len(clean), "cheapest_listed": len(cars)}
                     have = {c["vin"] for c in cars}
-                    missing = sorted(clean - have)
-                    if missing and not DEMO and trims != []:
-                        extra = await self._by_vin(client, s, missing)
-                        cars += [c for c in extra if c["vin"] in clean and c["vin"] not in have]
-                    cars = [c for c in cars if c["vin"] in clean]
+                    in_cheapest = [c for c in cars if c["vin"] in clean]
+                    diag["matched_in_cheapest"] = len(in_cheapest)
+                    # The sheet's other cars, cheapest first (the lookup takes 20 at a time).
+                    missing = sorted(clean - have, key=lambda v: rows.get(v, {}).get("price") or 10**9)
+                    extra = await self._by_vin(client, s, missing) if missing and not DEMO else []
+                    cars = in_cheapest + [c for c in extra if c["vin"] in clean and c["vin"] not in have]
+                    if SHEET_FALLBACK and not DEMO:
+                        cars += self._from_sheet(s, rows, {c["vin"] for c in cars}, now)
+                    diag["shown"] = len(cars)
                     total = len(cars)
                 self.mem.note(s["key"], cars, now)
                 if DEMO:
@@ -982,6 +1063,7 @@ def health() -> dict[str, Any]:
         "calls_this_month": source.mem.data.get("calls", 0),
         "title_sheet": {k: {"read_at": v.get("at"), "cars": len(v.get("vins", []))}
                         for k, v in source.mem.data.get("title_sheet", {}).items()} if TITLE_SHEET else "not set",
+        "matching": source.diag,
         "last_ok": source.last_ok.isoformat() if source.last_ok else None,
         "error": source.error,
     }
