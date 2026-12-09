@@ -71,6 +71,10 @@ To turn it on:
 2. In `larapaper/.env`, add `CARS_TITLE_SHEET=` followed by the sheet's link or ID.
 3. Run `docker compose up -d bridges`, then check `http://localhost:4575/health`: `title_sheet` shows how many cars each tab had.
 
+The sheet's cars have already been checked by the watches, so the screen is more lenient with them. A missing accident history, or a trim name that doesn't spell out the packs, doesn't count against them; only a reported problem does. A clean-title car that auto.dev doesn't list at all is shown using the sheet's own details, if a watch re-checked its listing in the last 4 days. Set `CARS_SHEET_FALLBACK=off` to turn that off.
+
+`http://localhost:4575/health` has a `matching` section per model. It shows how many cars are on the sheet, how many matched among auto.dev's 20 cheapest, how many the VIN lookup found and why any were dropped, and how many were shown from the sheet.
+
 If the sheet can't be read, the screen keeps using the last copy for up to 3 days. The sheet is only as current as the watches: they re-check each car every few days and drop sold ones.
 
 ## Settings (`larapaper/.env`)
