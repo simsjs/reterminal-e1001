@@ -1,4 +1,4 @@
-# LaraPaper (TRMNL server) + the calendar screens, Polestar, home energy, fitness, fitness trends and weather screens,
+# LaraPaper (TRMNL server) + the calendar screens, Polestar, home energy, fitness and weather screens,
 # and the screen viewer for your phone, on the Raspberry Pi.
 #
 #   cd ~/reterminal-e1001/larapaper
@@ -43,7 +43,7 @@ services:
       - "${LOCAL_BIND:-127.0.0.1}:4568:8080"   # preview, from the Pi only: http://localhost:4568/week
     environment:
       - TZ=${TZ:-America/New_York}
-      - SCREEN_ORDER=${SCREEN_ORDER:-week,polestar,energy,fitness,fitness-trends,weather,football}   # page dots, see README
+      - SCREEN_ORDER=${SCREEN_ORDER:-week,polestar,energy,fitness,weather,football}   # page dots, see README
       - CALENDAR_ICS_URLS=${CALENDAR_ICS_URLS:-}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
@@ -73,13 +73,13 @@ services:
     ports:
       - "${LOCAL_BIND:-127.0.0.1}:4569:8765"   # Polestar car images page, from the Pi only: http://localhost:4569/images?token=<POLESTAR_BRIDGE_TOKEN>
       - "${LOCAL_BIND:-127.0.0.1}:4570:8765"   # home energy raw data, from the Pi only: http://localhost:4570/dominion.json?token=<DOMINION_BRIDGE_TOKEN>
-      - "${LOCAL_BIND:-127.0.0.1}:4571:8765"   # fitness raw data, from the Pi only: http://localhost:4571/fitness.json?token=<STRAVA_BRIDGE_TOKEN> (and /fitness-trends.json)
+      - "${LOCAL_BIND:-127.0.0.1}:4571:8765"   # fitness raw data, from the Pi only: http://localhost:4571/fitness.json?token=<STRAVA_BRIDGE_TOKEN>
       - "${LOCAL_BIND:-127.0.0.1}:4572:8765"   # weather raw data, from the Pi only: http://localhost:4572/weather.json
       - "${LOCAL_BIND:-127.0.0.1}:4573:8765"   # Premier League raw data, from the Pi only: http://localhost:4573/football.json
       - "${LOCAL_BIND:-127.0.0.1}:4575:8765"   # car market raw data, from the Pi only: http://localhost:4575/cars.json
     environment:
       - TZ=${TZ:-America/New_York}
-      - SCREEN_ORDER=${SCREEN_ORDER:-week,polestar,energy,fitness,fitness-trends,weather,football}   # page dots, see README
+      - SCREEN_ORDER=${SCREEN_ORDER:-week,polestar,energy,fitness,weather,football}   # page dots, see README
       # dompower (Dominion's login tool) keeps its files in HOME.
       - HOME=/data/dominion
       # Weather screen
@@ -129,6 +129,8 @@ services:
       - STRAVA_REFRESH_MINUTES=${STRAVA_REFRESH_MINUTES:-15}
       - STRAVA_STRENGTH_TYPES=${STRAVA_STRENGTH_TYPES:-WeightTraining,Workout,Crossfit,HIIT}
       - STRAVA_RUCK_WORDS=${STRAVA_RUCK_WORDS:-ruck}
+      - STRAVA_ALTERNATE=${STRAVA_ALTERNATE:-on}
+      - STRAVA_CYCLE_MINUTES=${STRAVA_CYCLE_MINUTES:-}
       - STRAVA_DEMO=${STRAVA_DEMO:-0}
       - STRAVA_DEMO_LAYOUT=${STRAVA_DEMO_LAYOUT:-ride}
       # Polestar screen

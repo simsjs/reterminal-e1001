@@ -52,7 +52,7 @@ PORT = int(os.environ.get("PORT", "8080"))
 
 # The screens in playlist order, which sets the header dots: one dot per
 # screen, with this screen's dot filled. Same setting for every service.
-# Names: week, polestar, energy, fitness, fitness-trends, weather.
+# Names: week, polestar, energy, fitness, weather.
 SCREEN_ORDER = [s.lower() for s in _split(os.environ.get("SCREEN_ORDER", ""))] or ["week"]
 
 # Pin "now" for testing, e.g. NOW=2026-11-12T06:02

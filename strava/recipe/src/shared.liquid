@@ -111,6 +111,31 @@
 
   .fx-alert { display: inline-flex; align-items: center; background: #000; color: #fff; font-weight: 700; font-size: 12px; padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
   .fx-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 12px; }
+
+  /* Second view (every week of the year), shown on alternate turns. */
+  .ft { box-sizing: border-box; display: flex; flex-direction: column; width: 100%; height: 100%; padding: 12px 22px 8px 20px; color: #000;
+    font-family: "Inter", "Helvetica Neue", Arial, sans-serif; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .ft * { box-sizing: border-box; }
+  .ft-label { font: 700 13px/1 "KB Mono", "Courier New", monospace; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+  .ft-top { display: flex; align-items: baseline; justify-content: space-between; padding-bottom: 4px; }
+  .ft-top .key { font-size: 13px; font-weight: 600; }
+
+  /* One row per sport: name and numbers on the left, a bar per week on the right */
+  .ft-row { display: flex; align-items: flex-end; gap: 14px; padding: 6px 0 5px; border-bottom: 2px solid #000; }
+  .ft-name { flex: none; width: 128px; display: flex; flex-direction: column; gap: 5px; align-self: center; }
+  .ft-name .n { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 700; }
+  .ft-name .n svg { flex: none; }
+  .ft-name .now { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; }
+  .ft-name .now small { font-size: 13px; font-weight: 600; margin-left: 2px; letter-spacing: 0; }
+  .ft-name .avg { font-size: 12px; font-weight: 600; }
+  .ft-bars { flex: 1 1 auto; min-width: 0; display: flex; gap: 2px; align-items: flex-end; }
+  .ft-bars > div { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+  .ft-bars .b { width: 100%; background: #000; }
+  .ft-bars .b.now { background: repeating-linear-gradient(135deg, #000 0 1.5px, #fff 1.5px 4px); border: 1.5px solid #000; border-bottom: 0; }
+  /* Month names under the first week of each month (they overflow their thin slot to the right) */
+  .ft-labels { display: flex; gap: 2px; margin: 5px 0 0 142px; }
+  .ft-labels span { flex: 1 1 0; min-width: 0; overflow: visible; text-align: left; font: 700 10px/1 "KB Mono", "Courier New", monospace; white-space: nowrap; }
+
 </style>
 
 {% template fx_icon %}{% if name == "total" %}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2"/><path d="M9 2h6"/></svg>{% elsif name == "cycling" %}<svg width="22" height="20" viewBox="0 0 26 24" fill="none" stroke="#000" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="16" r="4.5"/><circle cx="20.5" cy="16" r="4.5"/><path d="M5.5 16l4.5-8h7l3.5 8"/><path d="M10 8l3.5 8h-8"/><path d="M8.5 5h3.5"/><path d="M17 8l-1-3h2.5"/></svg>{% elsif name == "running" %}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="15" cy="4" r="2"/><path d="M7 21l3.5-6 3.5 2.5V22"/><path d="M10.5 15l1.5-7 4.5 4H20"/><path d="M12 8l-4.5 1.5L6 13"/></svg>{% else %}<svg width="22" height="20" viewBox="0 0 26 24" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12h10"/><rect x="4.5" y="6" width="3.5" height="12" rx="1"/><rect x="18" y="6" width="3.5" height="12" rx="1"/><path d="M1.5 9.5v5"/><path d="M24.5 9.5v5"/></svg>{% endif %}{% endtemplate %}

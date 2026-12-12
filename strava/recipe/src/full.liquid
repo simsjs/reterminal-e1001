@@ -2,6 +2,26 @@
   <div class="fxx">
   {% render "screen_header", title: "FITNESS", device: trmnl.device, cfv: trmnl.plugin_settings.custom_fields_values, pn: page_number, pc: page_count, as_of: as_of %}
   <div class="fxx-body">
+    {% if ok == true and view == "trends" and trends %}
+    <!-- ── Second view, on alternate turns: hours per week for every week of the year ── -->
+    <div class="ft">
+      <div class="ft-top">
+        <span class="ft-label">Hours per week · {{ trends.year }}</span>
+        <span class="key">week {{ trends.week_now }} of {{ trends.weeks }}</span>
+      </div>
+      {% for r in trends.rows %}
+      <div class="ft-row">
+        <div class="ft-name">
+          <div class="n">{% render "fx_icon", name: r.key %}{{ r.name }}</div>
+          <div class="now">{{ r.now }}<small>h</small></div>
+          <div class="avg">avg {{ r.avg }} h · {{ r.year }} h YTD</div>
+        </div>
+        <div class="ft-bars">{% for b in r.bars %}<div style="height: {{ trends.bar_h }}px">{% if b.h > 0 %}<div class="b{% if b.now %} now{% endif %}" style="height: {{ b.h }}px"></div>{% endif %}</div>{% endfor %}</div>
+      </div>
+      {% endfor %}
+      <div class="ft-labels">{% for l in trends.labels %}<span>{{ l }}</span>{% endfor %}</div>
+    </div>
+    {% else %}
     <div class="fx">
     {% if ok != true %}
       {% render "fx_error", error: error %}
@@ -99,6 +119,7 @@
 
     {% endif %}
     </div>
+    {% endif %}
   </div>
   </div>
 </div>

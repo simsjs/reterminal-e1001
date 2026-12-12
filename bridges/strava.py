@@ -6,7 +6,8 @@ serves a small, pre-formatted JSON document that a LaraPaper (TRMNL BYOS) recipe
 polls. It only reads; it never changes anything on your Strava account.
 
     GET /fitness.json         panel data (what the Fitness recipe uses)
-    GET /fitness-trends.json  hours per week for this calendar year (the Fitness Trends recipe)
+    GET /fitness-trends.json  hours per week for this calendar year (also sent inside /fitness.json
+                              on the turns the Fitness screen shows its second view)
     GET /health
 
 Auth: send `Authorization: Bearer <STRAVA_BRIDGE_TOKEN>` (or ?token=...). /health is open.
@@ -80,6 +81,11 @@ RUCK_WORDS = [w.strip().lower() for w in setting("STRAVA", "RUCK_WORDS", "ruck")
 API = "https://www.strava.com/api/v3"
 WEEKS_BACK = 6  # full weeks of history next to this week
 TREND_NAME = "fitness-trends"
+# The Fitness screen takes turns: the latest activity one time it comes up, the year's
+# weekly hours the next. It flips once per trip around the playlist, which is
+# CYCLE_MINUTES long (default: 15 minutes x the screens in SCREEN_ORDER).
+ALTERNATE = setting("STRAVA", "ALTERNATE", "on").strip().lower() not in ("off", "0", "no", "false")
+CYCLE_MINUTES = setting("STRAVA", "CYCLE_MINUTES", "").strip()
 
 CYCLING_TYPES = {"Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide", "EMountainBikeRide", "Handcycle", "Velomobile"}
 RUNNING_TYPES = {"Run", "TrailRun", "VirtualRun"}
@@ -775,6 +781,18 @@ def health() -> dict[str, Any]:
     }
 
 
+def current_view(now_s: float | None = None) -> str:
+    """'activity' or 'trends' for this trip around the playlist."""
+    if not ALTERNATE or not source.trends:
+        return "activity"
+    try:
+        cycle = float(CYCLE_MINUTES) if CYCLE_MINUTES else 15 * (page_info(NAME).get("page_count") or 7)
+    except ValueError:
+        cycle = 105
+    trip = int((now_s if now_s is not None else time.time()) // 60 // max(cycle, 1))
+    return "trends" if trip % 2 else "activity"
+
+
 @router.get("/fitness.json")
 async def fitness_json(request: Request) -> JSONResponse:
     check_token(request, BRIDGE_TOKEN)
@@ -782,6 +800,10 @@ async def fitness_json(request: Request) -> JSONResponse:
         out = dict(source.panel)
         if source.error:
             out["warning"] = "Couldn't reach Strava; showing data from " + out.get("as_of", "earlier")
+        view = current_view()
+        out["view"] = view
+        if view == "trends":
+            out["trends"] = source.trends
         return JSONResponse({**out, **page_info(NAME)})
     return JSONResponse({"ok": False, "error": source.error or "Starting up…", **page_info(NAME)})
 

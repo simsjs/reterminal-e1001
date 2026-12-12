@@ -11,14 +11,13 @@ A set of glanceable, black-and-white screens for a [Seeed reTerminal E1001](http
 | 1 | **This Week** | Yesterday, today and the next three days from a calendar, a holiday countdown and reminders from Google Tasks |
 | 2 | **Polestar** | Charge, range and charging status of both cars |
 | 3 | **Home energy** | This billing cycle's use and cost, yesterday's half-hour readings and the last 7 days |
-| 4 | **Fitness** | The latest Strava activity and hours per week |
-| 5 | **Fitness Trends** | Hours per week for every week of this year: total, cycling, running and strength |
-| 6 | **Weather** | Now, the next 5 days, wind, humidity, UV, air quality and sunrise |
-| 7 | **Premier League** | The next matchweek's games, live and full-time scores, and the table |
+| 4 | **Fitness** | Takes turns: the latest Strava activity with hours per week, then hours per week for every week of the year |
+| 5 | **Weather** | Now, the next 5 days, wind, humidity, UV, air quality and sunrise |
+| 6 | **Premier League** | The next matchweek's games, live and full-time scores, and the table |
 
 **On your phone:** the [screen viewer](viewer/README.md) shows the latest picture of every screen, any time, at `http://<pi-ip>:4574`.
 
-Each screen has its own folder with a short README: [`polestar/`](polestar/README.md), [`dominion/`](dominion/README.md), [`strava/`](strava/README.md), [`fitness-trends/`](fitness-trends/README.md), [`weather/`](weather/README.md) [`football/`](football/README.md) and [`cars/`](cars/README.md). This Week lives in [`kitchen-board/`](kitchen-board/).
+Each screen has its own folder with a short README: [`polestar/`](polestar/README.md), [`dominion/`](dominion/README.md), [`strava/`](strava/README.md), [`weather/`](weather/README.md) [`football/`](football/README.md) and [`cars/`](cars/README.md). This Week lives in [`kitchen-board/`](kitchen-board/).
 
 ## Previews
 
@@ -31,10 +30,6 @@ The images below are 800 × 480 renders of the screens. This Week shows sample d
 | Home energy | Fitness |
 | --- | --- |
 | ![Home energy](dominion/preview/full.png) | ![Fitness](strava/preview/full.png) |
-
-| Fitness Trends |
-| --- |
-| ![Fitness Trends](fitness-trends/preview/full.png) |
 
 ## Privacy
 

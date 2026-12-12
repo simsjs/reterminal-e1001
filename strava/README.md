@@ -1,6 +1,12 @@
 # Fitness screen (Strava)
 
-There's also a second fitness page, [Fitness Trends](../fitness-trends/README.md): hours per week for the whole year, one bar per week.
+The screen takes turns. One time it comes up it shows your latest activity (below); the next time, it shows hours per week for every week of the year.
+
+**The year view** (every other turn): one thin bar for every week of the calendar year, January on the left, in four rows (total, cycling, running and strength). This week's bar is striped, the weeks still to come are empty, and month names sit under each month's first week. Each row shows this week's hours, the average of this year's full weeks so far and the year-to-date total. All four rows share one scale.
+
+![Fitness screen, year view](preview/year.png)
+
+The two views share the screen's one page dot and playlist slot. The view flips once per trip around the playlist: every 15 minutes × the number of screens in `SCREEN_ORDER`. If your playlist has screens that aren't in `SCREEN_ORDER`, set `STRAVA_CYCLE_MINUTES` to the real length of one trip (15 × the number of screens). Overnight sleep can make the same view show twice in a row in the morning.
 
 A full-screen LaraPaper recipe for the E1001 showing your training from Strava. It has the same header row as the other screens: page dots, **FITNESS**, the update time, Wi-Fi and battery.
 
@@ -87,6 +93,8 @@ Hours are moving time. Relative effort is Strava's own score, so it only shows i
 | `STRAVA_REFRESH_MINUTES` | 15 | How often the bridge checks Strava (minimum 5) |
 | `STRAVA_STRENGTH_TYPES` | `WeightTraining,Workout,Crossfit,HIIT` | Strava sport types counted as strength |
 | `STRAVA_RUCK_WORDS` | `ruck` | Words in a title that make an activity a ruck (counted as strength) |
+| `STRAVA_ALTERNATE` | `on` | `off` shows the latest activity every time, without the year view |
+| `STRAVA_CYCLE_MINUTES` | 15 × screens in `SCREEN_ORDER` | How long one trip around the playlist takes; the view flips once per trip |
 | `STRAVA_DEMO` | 0 | `1` shows made-up data |
 
 ## When it stops working
