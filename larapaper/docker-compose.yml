@@ -131,6 +131,9 @@ services:
       - STRAVA_RUCK_WORDS=${STRAVA_RUCK_WORDS:-ruck}
       - STRAVA_ALTERNATE=${STRAVA_ALTERNATE:-on}
       - STRAVA_CYCLE_MINUTES=${STRAVA_CYCLE_MINUTES:-}
+      - STRAVA_PLUGIN_NAME=${STRAVA_PLUGIN_NAME:-Fitness}
+      - LARAPAPER_URL=http://app:8080
+      - LARAPAPER_API_TOKEN=${LARAPAPER_API_TOKEN:-}   # lets the Fitness screen flip each time it's shown
       - STRAVA_DEMO=${STRAVA_DEMO:-0}
       - STRAVA_DEMO_LAYOUT=${STRAVA_DEMO_LAYOUT:-ride}
       # Polestar screen

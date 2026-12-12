@@ -82,10 +82,19 @@ API = "https://www.strava.com/api/v3"
 WEEKS_BACK = 6  # full weeks of history next to this week
 TREND_NAME = "fitness-trends"
 # The Fitness screen takes turns: the latest activity one time it comes up, the year's
-# weekly hours the next. It flips once per trip around the playlist, which is
-# CYCLE_MINUTES long (default: 15 minutes x the screens in SCREEN_ORDER).
+# weekly hours the next. With LARAPAPER_API_TOKEN set, the bridge watches LaraPaper for
+# each time the Fitness screen is actually shown on the display (a timed refresh or a
+# button press), then switches to the other view and has LaraPaper redraw Fitness at
+# once, so the next showing is always the opposite of the last. Without the token it
+# falls back to flipping once per trip around the playlist, which is CYCLE_MINUTES long
+# (default: 15 minutes x the screens in SCREEN_ORDER).
 ALTERNATE = setting("STRAVA", "ALTERNATE", "on").strip().lower() not in ("off", "0", "no", "false")
 CYCLE_MINUTES = setting("STRAVA", "CYCLE_MINUTES", "").strip()
+LARAPAPER_URL = os.getenv("LARAPAPER_URL", "http://app:8080").strip().rstrip("/")
+LARAPAPER_API_TOKEN = os.getenv("LARAPAPER_API_TOKEN", "").strip()
+PLUGIN_NAME = setting("STRAVA", "PLUGIN_NAME", "Fitness").strip()  # the recipe's name in LaraPaper
+VIEW_FILE = TOKEN_FILE.parent / "fitness_view.json"
+WATCH_SECONDS = 10
 
 CYCLING_TYPES = {"Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide", "EMountainBikeRide", "Handcycle", "Velomobile"}
 RUNNING_TYPES = {"Run", "TrailRun", "VirtualRun"}
@@ -766,10 +775,90 @@ source = Source()
 router = APIRouter()
 
 
+class ShownWatcher:
+    """Flips the Fitness view each time LaraPaper shows the Fitness screen on the display."""
+
+    def __init__(self) -> None:
+        self.active = False            # True once LaraPaper has answered; until then the timer decides
+        self.next_view = "activity"    # what the next showing will be
+        self.seen: str | None = None   # newest last_displayed_at of the Fitness playlist item(s)
+        try:
+            saved = json.loads(VIEW_FILE.read_text())
+            if saved.get("next_view") in ("activity", "trends"):
+                self.next_view, self.seen = saved["next_view"], saved.get("seen")
+        except FileNotFoundError:
+            pass
+        except Exception as err:
+            log.warning("Could not read %s: %s", VIEW_FILE, err)
+
+    def _save(self) -> None:
+        try:
+            VIEW_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = VIEW_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"next_view": self.next_view, "seen": self.seen}))
+            tmp.replace(VIEW_FILE)
+        except Exception as err:
+            log.warning("Could not save %s: %s", VIEW_FILE, err)
+
+    async def _items(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
+        headers = {"Authorization": f"Bearer {LARAPAPER_API_TOKEN}", "Accept": "application/json"}
+        r = await client.get(f"{LARAPAPER_URL}/api/playlists", headers=headers)
+        r.raise_for_status()
+        items: list[dict[str, Any]] = []
+        for pl in r.json().get("data") or []:
+            r = await client.get(f"{LARAPAPER_URL}/api/playlists/{pl['id']}/items", headers=headers)
+            r.raise_for_status()
+            items += [i for i in r.json().get("data") or [] if (i.get("plugin_name") or "").strip() == PLUGIN_NAME]
+        return items
+
+    async def check(self, client: httpx.AsyncClient) -> None:
+        items = await self._items(client)
+        if not items:
+            if self.active:
+                log.warning("No playlist item named %r in LaraPaper; set STRAVA_PLUGIN_NAME", PLUGIN_NAME)
+            self.active = False
+            return
+        self.active = True
+        shown = max((i.get("last_displayed_at") or "" for i in items), default="") or None
+        if shown == self.seen:
+            return
+        first_look = self.seen is None
+        self.seen = shown
+        if not first_look:
+            self.next_view = "trends" if self.next_view == "activity" else "activity"
+            log.info("Fitness was shown at %s; next time: %s", shown, self.next_view)
+            headers = {"Authorization": f"Bearer {LARAPAPER_API_TOKEN}", "Accept": "application/json"}
+            for i in items:
+                if i.get("supports_image_cache"):
+                    r = await client.post(f"{LARAPAPER_URL}/api/playlist-items/{i['id']}/cache/refresh", headers=headers)
+                    if r.status_code >= 400:
+                        log.warning("LaraPaper didn't redraw Fitness (%s): %s", r.status_code, r.text[:200])
+        self._save()
+
+    async def run(self) -> None:
+        async with httpx.AsyncClient(timeout=15) as client:
+            while True:
+                try:
+                    await self.check(client)
+                except Exception as err:
+                    if self.active:
+                        log.warning("Couldn't check LaraPaper for the Fitness screen: %s", err)
+                    self.active = False
+                await asyncio.sleep(WATCH_SECONDS)
+
+
+watcher = ShownWatcher()
+
+
 def start() -> list:
     if not BRIDGE_TOKEN:
         log.warning("STRAVA_BRIDGE_TOKEN is not set; anyone on your network can read your activities")
-    return [refresh_forever(source, REFRESH_MINUTES, log)]
+    tasks = [refresh_forever(source, REFRESH_MINUTES, log)]
+    if ALTERNATE and LARAPAPER_API_TOKEN:
+        tasks.append(watcher.run())
+    elif ALTERNATE:
+        log.info("LARAPAPER_API_TOKEN is not set; the Fitness view flips on a timer instead of each showing")
+    return tasks
 
 
 def health() -> dict[str, Any]:
@@ -785,6 +874,8 @@ def current_view(now_s: float | None = None) -> str:
     """'activity' or 'trends' for this trip around the playlist."""
     if not ALTERNATE or not source.trends:
         return "activity"
+    if watcher.active:
+        return watcher.next_view
     try:
         cycle = float(CYCLE_MINUTES) if CYCLE_MINUTES else 15 * (page_info(NAME).get("page_count") or 7)
     except ValueError:

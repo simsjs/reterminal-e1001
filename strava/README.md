@@ -6,7 +6,9 @@ The screen takes turns. One time it comes up it shows your latest activity (belo
 
 ![Fitness screen, year view](preview/year.png)
 
-The two views share the screen's one page dot and playlist slot. The view flips once per trip around the playlist: every 15 minutes × the number of screens in `SCREEN_ORDER`. If your playlist has screens that aren't in `SCREEN_ORDER`, set `STRAVA_CYCLE_MINUTES` to the real length of one trip (15 × the number of screens). Overnight sleep can make the same view show twice in a row in the morning.
+The two views share the screen's one page dot and playlist slot. Each time the Fitness screen is shown on the display, whether on the 15-minute refresh or because you pressed the button, the next showing is the other view. The bridge checks LaraPaper every 10 seconds for when Fitness was last shown, switches views, and has LaraPaper redraw Fitness right away, so the other view is ready however soon it comes round again. This needs `LARAPAPER_API_TOKEN` in `larapaper/.env` (the same token the viewer's Refresh button uses). If your Fitness recipe has a different name in LaraPaper, set `STRAVA_PLUGIN_NAME` to it.
+
+Without `LARAPAPER_API_TOKEN`, the view flips on a timer instead: once per trip around the playlist, every 15 minutes × the number of screens in `SCREEN_ORDER` (or `STRAVA_CYCLE_MINUTES`, if set).
 
 A full-screen LaraPaper recipe for the E1001 showing your training from Strava. It has the same header row as the other screens: page dots, **FITNESS**, the update time, Wi-Fi and battery.
 
@@ -94,7 +96,8 @@ Hours are moving time. Relative effort is Strava's own score, so it only shows i
 | `STRAVA_STRENGTH_TYPES` | `WeightTraining,Workout,Crossfit,HIIT` | Strava sport types counted as strength |
 | `STRAVA_RUCK_WORDS` | `ruck` | Words in a title that make an activity a ruck (counted as strength) |
 | `STRAVA_ALTERNATE` | `on` | `off` shows the latest activity every time, without the year view |
-| `STRAVA_CYCLE_MINUTES` | 15 × screens in `SCREEN_ORDER` | How long one trip around the playlist takes; the view flips once per trip |
+| `STRAVA_PLUGIN_NAME` | `Fitness` | The Fitness recipe's name in LaraPaper, used to tell when it's shown |
+| `STRAVA_CYCLE_MINUTES` | 15 × screens in `SCREEN_ORDER` | Only without `LARAPAPER_API_TOKEN`: how long one trip around the playlist takes; the view flips once per trip |
 | `STRAVA_DEMO` | 0 | `1` shows made-up data |
 
 ## When it stops working
