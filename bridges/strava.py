@@ -6,7 +6,7 @@ serves a small, pre-formatted JSON document that a LaraPaper (TRMNL BYOS) recipe
 polls. It only reads; it never changes anything on your Strava account.
 
     GET /fitness.json         panel data (what the Fitness recipe uses)
-    GET /fitness-trends.json  hours per week over the last TREND_WEEKS weeks (the Fitness Trends recipe)
+    GET /fitness-trends.json  hours per week for this calendar year (the Fitness Trends recipe)
     GET /health
 
 Auth: send `Authorization: Bearer <STRAVA_BRIDGE_TOKEN>` (or ?token=...). /health is open.
@@ -79,8 +79,6 @@ RUCK_WORDS = [w.strip().lower() for w in setting("STRAVA", "RUCK_WORDS", "ruck")
 
 API = "https://www.strava.com/api/v3"
 WEEKS_BACK = 6  # full weeks of history next to this week
-# Weeks on the Fitness Trends screen, this week included (8 to 26).
-TREND_WEEKS = max(8, min(26, int(setting("STRAVA", "TREND_WEEKS", "16") or 16)))
 TREND_NAME = "fitness-trends"
 
 CYCLING_TYPES = {"Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide", "EMountainBikeRide", "Handcycle", "Velomobile"}
@@ -90,7 +88,7 @@ FOOT_TYPES = {"Walk", "Hike"}
 # Pixel sizes the recipe draws with (full layout). Kept here so the template stays simple.
 WEEK_BAR_H = 26   # tallest weekly bar (its value label sits above it)
 LAP_CHART_H = 96  # lap power chart
-TREND_BAR_H = 68  # tallest bar on the Fitness Trends screen
+TREND_BAR_H = 84  # tallest bar on the Fitness Trends screen
 HR_CHART_W, HR_CHART_H = 426, 150
 MAP_W, MAP_H = 280, 230
 
@@ -471,10 +469,26 @@ def build_weeks(acts: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
     return out
 
 
+def year_weeks(year: int) -> list[date]:
+    """The Mondays of every week that touches this calendar year (52 or 53 of them)."""
+    jan1 = date(year, 1, 1)
+    first = jan1 - timedelta(days=jan1.weekday())
+    weeks, w = [], first
+    while w <= date(year, 12, 31):
+        weeks.append(w)
+        w += timedelta(weeks=1)
+    return weeks
+
+
+MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+
+
 def build_trends(acts: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
-    """Hours per week for the Fitness Trends screen: TREND_WEEKS bars per row, this week last."""
+    """Hours per week for the Fitness Trends screen: every week of this calendar year,
+    with the weeks still to come left empty."""
+    weeks = year_weeks(now.year)
     this_monday = (now - timedelta(days=now.weekday())).date()
-    weeks = [this_monday - timedelta(weeks=k) for k in range(TREND_WEEKS - 1, -1, -1)]
+    cur = weeks.index(this_monday) if this_monday in weeks else len(weeks) - 1
     keys = ("total", "cycling", "running", "strength")
     hours = {w: dict.fromkeys(keys, 0.0) for w in weeks}
     for a in acts:
@@ -489,32 +503,39 @@ def build_trends(acts: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
             hours[wk][cat] += h
 
     top = max((hours[w]["total"] for w in weeks), default=0) or 1  # one scale for every row
-    full = len(weeks) - 1
     rows = []
     for key, name in (("total", "Total"), ("cycling", "Cycling"), ("running", "Running"), ("strength", "Strength")):
         vals = [hours[w][key] for w in weeks]
+        done = vals[:cur]  # full weeks so far this year
         rows.append(
             {
                 "key": key,
                 "name": name,
-                "now": f"{vals[-1]:.1f}",
-                "avg": f"{sum(vals[:-1]) / full:.1f}",
-                "sum": f"{sum(vals):.0f}",
-                "bars": [
-                    {"h": round(v / top * TREND_BAR_H), "v": f"{v:.1f}" if v >= 0.05 else "", "now": i == len(vals) - 1}
-                    for i, v in enumerate(vals)
-                ],
+                "now": f"{vals[cur]:.1f}",
+                "avg": f"{sum(done) / len(done):.1f}" if done else "–",
+                "year": f"{sum(vals[: cur + 1]):.0f}",
+                "bars": [{"h": round(v / top * TREND_BAR_H), "now": i == cur} for i, v in enumerate(vals)],
             }
         )
+    # A month's name sits under the first week that includes its 1st (JAN under week 1).
+    labels, seen = [], set()
+    for w in weeks:
+        last_day = w + timedelta(days=6)
+        m = last_day.month if last_day.day <= 7 else w.month
+        if w.year < now.year:
+            m = 1
+        labels.append(MONTHS[m - 1] if m not in seen else "")
+        seen.add(m)
     return {
         "ok": True,
         "as_of": _clock(now),
         "demo": DEMO,
+        "year": now.year,
         "weeks": len(weeks),
-        "avg_weeks": full,
+        "week_now": cur + 1,
         "bar_h": TREND_BAR_H,
         "rows": rows,
-        "labels": [f"{w.month}/{w.day}" for w in weeks[:-1]] + ["NOW"],
+        "labels": labels,
     }
 
 
@@ -549,7 +570,7 @@ def _demo(now: datetime) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         return a
 
     acts = []
-    for wk in range(max(WEEKS_BACK, TREND_WEEKS - 1), 0, -1):
+    for wk in range(max(WEEKS_BACK, now.timetuple().tm_yday // 7 + 1), 0, -1):
         base = wk * 7
         acts.append(act(base - 1, "VirtualRide", rnd.uniform(25, 40), rnd.randint(12, 30), distance=14000))
         acts.append(act(base - 3, "VirtualRide", rnd.uniform(25, 55), rnd.randint(14, 60), distance=16000))
@@ -698,7 +719,8 @@ class Source:
             return
 
         this_monday = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
-        after = int((this_monday - timedelta(weeks=max(WEEKS_BACK, TREND_WEEKS - 1), days=1)).timestamp())
+        year_start = datetime.combine(year_weeks(now.year)[0], datetime.min.time(), TZ)
+        after = int((min(this_monday - timedelta(weeks=WEEKS_BACK), year_start) - timedelta(days=1)).timestamp())
         async with httpx.AsyncClient(timeout=30) as client:
             acts: list[dict[str, Any]] = []
             for page in range(1, 6):

@@ -15,7 +15,7 @@ custom_fields:
 - keyname: about
   field_type: author_bio
   name: About
-  description: The second fitness page. Hours per week from Strava over the last 16 weeks, one bar per week, in four rows (total, cycling, running and strength). Uses the same Strava connection as the Fitness screen (see fitness-trends/README.md).
+  description: The second fitness page. Hours per week from Strava for every week of this year, one bar per week, in four rows (total, cycling, running and strength). Uses the same Strava connection as the Fitness screen (see fitness-trends/README.md).
 - keyname: bridge_url
   field_type: url
   name: Bridge URL

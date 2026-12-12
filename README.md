@@ -12,7 +12,7 @@ A set of glanceable, black-and-white screens for a [Seeed reTerminal E1001](http
 | 2 | **Polestar** | Charge, range and charging status of both cars |
 | 3 | **Home energy** | This billing cycle's use and cost, yesterday's half-hour readings and the last 7 days |
 | 4 | **Fitness** | The latest Strava activity and hours per week |
-| 5 | **Fitness Trends** | Hours per week over the last 16 weeks: total, cycling, running and strength |
+| 5 | **Fitness Trends** | Hours per week for every week of this year: total, cycling, running and strength |
 | 6 | **Weather** | Now, the next 5 days, wind, humidity, UV, air quality and sunrise |
 | 7 | **Premier League** | The next matchweek's games, live and full-time scores, and the table |
 
