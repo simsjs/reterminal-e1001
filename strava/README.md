@@ -1,5 +1,7 @@
 # Fitness screen (Strava)
 
+There's also a second fitness page, [Fitness Trends](../fitness-trends/README.md): 16 weeks of hours per week, one bar per week.
+
 A full-screen LaraPaper recipe for the E1001 showing your training from Strava. It has the same header row as the other screens: page dots, **FITNESS**, the update time, Wi-Fi and battery.
 
 ![Fitness screen, after a Zwift ride](preview/full.png)

@@ -5,7 +5,8 @@ Reads your own activities from the Strava API, refreshes in the background, and
 serves a small, pre-formatted JSON document that a LaraPaper (TRMNL BYOS) recipe
 polls. It only reads; it never changes anything on your Strava account.
 
-    GET /fitness.json       panel data (what the recipe uses)
+    GET /fitness.json         panel data (what the Fitness recipe uses)
+    GET /fitness-trends.json  hours per week over the last TREND_WEEKS weeks (the Fitness Trends recipe)
     GET /health
 
 Auth: send `Authorization: Bearer <STRAVA_BRIDGE_TOKEN>` (or ?token=...). /health is open.
@@ -78,6 +79,9 @@ RUCK_WORDS = [w.strip().lower() for w in setting("STRAVA", "RUCK_WORDS", "ruck")
 
 API = "https://www.strava.com/api/v3"
 WEEKS_BACK = 6  # full weeks of history next to this week
+# Weeks on the Fitness Trends screen, this week included (8 to 26).
+TREND_WEEKS = max(8, min(26, int(setting("STRAVA", "TREND_WEEKS", "16") or 16)))
+TREND_NAME = "fitness-trends"
 
 CYCLING_TYPES = {"Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide", "EMountainBikeRide", "Handcycle", "Velomobile"}
 RUNNING_TYPES = {"Run", "TrailRun", "VirtualRun"}
@@ -86,6 +90,7 @@ FOOT_TYPES = {"Walk", "Hike"}
 # Pixel sizes the recipe draws with (full layout). Kept here so the template stays simple.
 WEEK_BAR_H = 26   # tallest weekly bar (its value label sits above it)
 LAP_CHART_H = 96  # lap power chart
+TREND_BAR_H = 68  # tallest bar on the Fitness Trends screen
 HR_CHART_W, HR_CHART_H = 426, 150
 MAP_W, MAP_H = 280, 230
 
@@ -466,6 +471,53 @@ def build_weeks(acts: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
     return out
 
 
+def build_trends(acts: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
+    """Hours per week for the Fitness Trends screen: TREND_WEEKS bars per row, this week last."""
+    this_monday = (now - timedelta(days=now.weekday())).date()
+    weeks = [this_monday - timedelta(weeks=k) for k in range(TREND_WEEKS - 1, -1, -1)]
+    keys = ("total", "cycling", "running", "strength")
+    hours = {w: dict.fromkeys(keys, 0.0) for w in weeks}
+    for a in acts:
+        d = _local(a).date()
+        wk = d - timedelta(days=d.weekday())
+        if wk not in hours:
+            continue
+        h = (a.get("moving_time") or a.get("elapsed_time") or 0) / 3600
+        hours[wk]["total"] += h
+        cat = category(a)
+        if cat in hours[wk]:
+            hours[wk][cat] += h
+
+    top = max((hours[w]["total"] for w in weeks), default=0) or 1  # one scale for every row
+    full = len(weeks) - 1
+    rows = []
+    for key, name in (("total", "Total"), ("cycling", "Cycling"), ("running", "Running"), ("strength", "Strength")):
+        vals = [hours[w][key] for w in weeks]
+        rows.append(
+            {
+                "key": key,
+                "name": name,
+                "now": f"{vals[-1]:.1f}",
+                "avg": f"{sum(vals[:-1]) / full:.1f}",
+                "sum": f"{sum(vals):.0f}",
+                "bars": [
+                    {"h": round(v / top * TREND_BAR_H), "v": f"{v:.1f}" if v >= 0.05 else "", "now": i == len(vals) - 1}
+                    for i, v in enumerate(vals)
+                ],
+            }
+        )
+    return {
+        "ok": True,
+        "as_of": _clock(now),
+        "demo": DEMO,
+        "weeks": len(weeks),
+        "avg_weeks": full,
+        "bar_h": TREND_BAR_H,
+        "rows": rows,
+        "labels": [f"{w.month}/{w.day}" for w in weeks[:-1]] + ["NOW"],
+    }
+
+
 def build_panel(acts: list[dict[str, Any]], last: dict[str, Any] | None, now: datetime) -> dict[str, Any]:
     panel: dict[str, Any] = {"ok": True, "as_of": _clock(now), "demo": DEMO}
     panel["weeks"] = build_weeks(acts, now)
@@ -497,13 +549,13 @@ def _demo(now: datetime) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         return a
 
     acts = []
-    for wk in range(WEEKS_BACK, 0, -1):
+    for wk in range(max(WEEKS_BACK, TREND_WEEKS - 1), 0, -1):
         base = wk * 7
         acts.append(act(base - 1, "VirtualRide", rnd.uniform(25, 40), rnd.randint(12, 30), distance=14000))
         acts.append(act(base - 3, "VirtualRide", rnd.uniform(25, 55), rnd.randint(14, 60), distance=16000))
         if wk % 2 == 0:
             acts.append(act(base - 2, "Run", rnd.uniform(18, 40), rnd.randint(25, 70), distance=5200))
-        if wk in (6, 2):
+        if wk % 4 == 2:
             acts.append(act(base - 4, "WeightTraining", rnd.uniform(36, 42), 6))
         acts.append(act(base - 5, "Walk", 25, 2, name="Lunch ruck", distance=1900))
 
@@ -580,6 +632,7 @@ class Source:
         # new one fails, it's kept here so the next sign-in still works until the bridge restarts.
         self._unsaved_refresh: str | None = None
         self._cache: dict[int, tuple[str, dict, dict, list]] = {}  # activity id -> details, fetched once
+        self.trends: dict[str, Any] | None = None  # the Fitness Trends screen
 
     # Tokens
     def _refresh_token(self) -> str:
@@ -641,13 +694,14 @@ class Source:
         if DEMO:
             acts, last = _demo(now)
             self.panel, self.error, self.last_ok = build_panel(acts, last, now), None, now
+            self.trends = build_trends(acts, now)
             return
 
         this_monday = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
-        after = int((this_monday - timedelta(weeks=WEEKS_BACK, days=1)).timestamp())
+        after = int((this_monday - timedelta(weeks=max(WEEKS_BACK, TREND_WEEKS - 1), days=1)).timestamp())
         async with httpx.AsyncClient(timeout=30) as client:
             acts: list[dict[str, Any]] = []
-            for page in range(1, 4):
+            for page in range(1, 6):
                 batch = await self._get(client, "/athlete/activities", after=after, per_page=100, page=page)
                 acts.extend(batch)
                 if len(batch) < 100:
@@ -676,6 +730,7 @@ class Source:
                 last = build_last(a, detail, streams, laps, acts)
 
         self.panel, self.error, self.last_ok = build_panel(acts, last, now), None, now
+        self.trends = build_trends(acts, now)
         log.info("Refreshed: %d activities, latest %s", len(acts), (last or {}).get("label", "none"))
 
 
@@ -707,3 +762,14 @@ async def fitness_json(request: Request) -> JSONResponse:
             out["warning"] = "Couldn't reach Strava; showing data from " + out.get("as_of", "earlier")
         return JSONResponse({**out, **page_info(NAME)})
     return JSONResponse({"ok": False, "error": source.error or "Starting up…", **page_info(NAME)})
+
+
+@router.get("/fitness-trends.json")
+async def fitness_trends_json(request: Request) -> JSONResponse:
+    check_token(request, BRIDGE_TOKEN)
+    if source.trends:
+        out = dict(source.trends)
+        if source.error:
+            out["warning"] = "Couldn't reach Strava; showing data from " + out.get("as_of", "earlier")
+        return JSONResponse({**out, **page_info(TREND_NAME)})
+    return JSONResponse({"ok": False, "error": source.error or "Starting up…", **page_info(TREND_NAME)})

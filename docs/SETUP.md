@@ -176,7 +176,7 @@ The dots at the top left of every screen come from one setting in
 `larapaper/.env`, listing the screens in playlist order:
 
 ```
-SCREEN_ORDER=week,polestar,energy,fitness,weather,football
+SCREEN_ORDER=week,polestar,energy,fitness,fitness-trends,weather,football
 ```
 
 Each service works out its own dot and the total from it. After adding,
@@ -211,6 +211,7 @@ Then use these addresses (the bridge pages need the screen's token from
 | `http://localhost:4569/images` | Polestar's official pictures of your cars |
 | `http://localhost:4570/dominion.json` | home energy raw data (`/raw.json` is Dominion's untouched answer) |
 | `http://localhost:4571/fitness.json` | fitness raw data |
+| `http://localhost:4571/fitness-trends.json` | fitness trends raw data |
 | `http://localhost:4572/weather.json` | weather raw data |
 | `http://localhost:4573/football.json` | Premier League raw data |
 | `http://localhost:4575/cars.json` | Car market raw data |

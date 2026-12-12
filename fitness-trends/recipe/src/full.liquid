@@ -1,0 +1,28 @@
+<div class="view view--full">
+  <div class="fxx">
+  {% render "screen_header", title: "FITNESS TRENDS", device: trmnl.device, cfv: trmnl.plugin_settings.custom_fields_values, pn: page_number, pc: page_count, as_of: as_of %}
+  <div class="fxx-body">
+    <div class="ft">
+    {% if ok != true %}
+      {% render "ft_error", error: error %}
+    {% else %}
+      <div class="ft-top">
+        <span class="ft-label">Hours per week · last {{ weeks }} weeks</span>
+        <span class="key">this week · {{ avg_weeks }}-week average</span>
+      </div>
+      {% for r in rows %}
+      <div class="ft-row">
+        <div class="ft-name">
+          <div class="n">{% render "fx_icon", name: r.key %}{{ r.name }}</div>
+          <div class="now">{{ r.now }}<small>h</small></div>
+          <div class="avg">avg {{ r.avg }} h</div>
+        </div>
+        <div class="ft-bars">{% for b in r.bars %}<div style="height: {{ bar_h | plus: 12 }}px">{% if b.v != "" %}<span class="v">{{ b.v }}</span>{% endif %}{% if b.h > 0 %}<div class="b{% if b.now %} now{% endif %}" style="height: {{ b.h }}px"></div>{% endif %}</div>{% endfor %}</div>
+      </div>
+      {% endfor %}
+      <div class="ft-labels">{% for l in labels %}<span{% if forloop.last %} class="on"{% endif %}>{{ l }}</span>{% endfor %}</div>
+    {% endif %}
+    </div>
+  </div>
+  </div>
+</div>
