@@ -50,7 +50,7 @@ Hours are moving time. Relative effort is Strava's own score, so it only shows i
 2. **Sign in once.** On your laptop or over SSH on the Pi:
 
    ```bash
-   cd ~/reterminal-e1001 && git pull
+   cd ~/Projects/reterminal-e1001 && git pull
    python3 strava/tools/get_strava_token.py CLIENT_ID CLIENT_SECRET
    ```
 
@@ -59,7 +59,7 @@ Hours are moving time. Relative effort is Strava's own score, so it only shows i
 3. **Add them to `.env`.**
 
    ```bash
-   cd ~/reterminal-e1001/larapaper
+   cd ~/Projects/reterminal-e1001/larapaper
    nano .env   # add the "Fitness screen" block from .env.example
    ```
 

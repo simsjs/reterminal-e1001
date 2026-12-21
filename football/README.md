@@ -27,7 +27,7 @@ The screen is one part of the `bridges` service (`bridges/football.py`, which La
 1. **Pull and update `.env`.**
 
    ```bash
-   cd ~/reterminal-e1001 && git pull
+   cd ~/Projects/reterminal-e1001 && git pull
    cd larapaper
    nano .env   # add the "Premier League screen" block from .env.example
    ```

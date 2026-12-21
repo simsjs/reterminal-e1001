@@ -1,7 +1,7 @@
 # LaraPaper (TRMNL server) + the calendar screens, Polestar, home energy, fitness and weather screens,
 # and the screen viewer for your phone, on the Raspberry Pi.
 #
-#   cd ~/reterminal-e1001/larapaper
+#   cd ~/Projects/reterminal-e1001/larapaper
 #   cp .env.example .env   # then fill it in
 #   docker compose up -d --build
 #

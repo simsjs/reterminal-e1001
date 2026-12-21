@@ -2,7 +2,7 @@
 
 Written 2026-11-18 from a review of this repo at commit `c02c3aa`. It is meant
 to be picked up by a Claude Code session running **on the Pi**, in
-`~/reterminal-e1001`, which can run Docker and inspect the live setup.
+`~/Projects/reterminal-e1001`, which can run Docker and inspect the live setup.
 
 ## Goal
 
@@ -68,7 +68,7 @@ secrets.
 
 ```bash
 uname -m && docker --version && docker compose version
-cd ~/reterminal-e1001 && git status && git log --oneline -3
+cd ~/Projects/reterminal-e1001 && git status && git log --oneline -3
 cd larapaper && docker compose ps
 docker volume ls | grep larapaper
 grep -E '^(FONT_BASE_URL|KB_PAGE_COUNT|LOCAL_BIND|BRIEF_ENABLED)=' .env
@@ -99,7 +99,7 @@ step.
    - the volumes `larapaper_dominion`, `larapaper_strava`,
      `larapaper_polestar` (logins and driving history) and
      `larapaper_storage`
-   - `~/reterminal-e1001/larapaper/.env`
+   - `~/Projects/reterminal-e1001/larapaper/.env`
    - `polestar/images/`, `dominion/images/`, `weather/images/` (John's own
      pictures, which exist nowhere else)
 3. If a helper script is needed, add it to this repo as

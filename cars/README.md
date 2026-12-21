@@ -30,7 +30,7 @@ The listings don't say which packs a car has (Plus, Pilot and so on), so check t
 2. **Pull and update `.env`.**
 
    ```bash
-   cd ~/reterminal-e1001 && git pull
+   cd ~/Projects/reterminal-e1001 && git pull
    cd larapaper
    nano .env   # add the "Car market screen" block from .env.example
    ```
