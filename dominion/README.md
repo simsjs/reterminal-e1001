@@ -25,7 +25,7 @@ It checks every 2 hours and serves the result to LaraPaper as JSON. It only read
 1. **Pull and add the token to `.env`.**
 
    ```bash
-   cd ~/reterminal-e1001 && git pull
+   cd ~/Projects/reterminal-e1001 && git pull
    cd larapaper
    nano .env   # add the "Home energy screen" block from .env.example
    ```

@@ -16,7 +16,7 @@ Polestar has no public API, so the Polestar screen is one part of the `bridges` 
 1. **Pull and fill in `.env`.**
 
    ```bash
-   cd ~/reterminal-e1001 && git pull
+   cd ~/Projects/reterminal-e1001 && git pull
    cd larapaper
    nano .env   # add the "Polestar status screen" block from .env.example
    ```
@@ -33,7 +33,7 @@ Polestar has no public API, so the Polestar screen is one part of the `bridges` 
    polestar/images/cars/<any names>.jpg   # one is picked at random each refresh
    ```
 
-   From a computer, for example: `scp logo.png pi@<pi-ip>:~/reterminal-e1001/polestar/images/`
+   From a computer, for example: `scp logo.png pi@<pi-ip>:~/Projects/reterminal-e1001/polestar/images/`
 
 3. **Start it.**
 

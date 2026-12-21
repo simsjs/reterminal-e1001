@@ -31,7 +31,7 @@ You can add more specific pictures later as `<season>-<weather>.jpg`, for exampl
 Copy them into this folder on the Pi, for example from your laptop:
 
 ```bash
-scp *.jpg pi@<pi-ip>:~/reterminal-e1001/weather/images/
+scp *.jpg pi@<pi-ip>:~/Projects/reterminal-e1001/weather/images/
 ```
 
 The bridge notices new or changed files on its next refresh (within 15 minutes). There's no need to restart it.

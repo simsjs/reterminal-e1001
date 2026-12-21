@@ -73,7 +73,7 @@ From 10:00 PM to 6:00 AM the display sleeps, with no refreshes, to save battery.
    ```bash
    cd ~/larapaper && docker compose down          # stops LaraPaper; volumes stay
    cd ~ && git clone https://github.com/simsjs/reterminal-e1001.git
-   cd ~/reterminal-e1001/larapaper
+   cd ~/Projects/reterminal-e1001/larapaper
    cp .env.example .env
    nano .env        # APP_KEY from ~/larapaper/docker-compose.yml, and APP_URL
    docker compose up -d --build
@@ -222,7 +222,7 @@ so old bookmarks still work. To open the ports to the whole network again, set
 
 ## Checking on things
 
-From `~/reterminal-e1001/larapaper` on the Pi:
+From `~/Projects/reterminal-e1001/larapaper` on the Pi:
 
 ```bash
 docker compose ps                    # app, kitchen-board and bridges should say "healthy"
@@ -260,7 +260,7 @@ Run a backup first.
 ## Updating
 
 ```bash
-cd ~/reterminal-e1001 && git pull
+cd ~/Projects/reterminal-e1001 && git pull
 cd larapaper && docker compose up -d --build
 ```
 

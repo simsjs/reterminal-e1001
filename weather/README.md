@@ -51,7 +51,7 @@ It turns all that into ready-to-draw JSON for LaraPaper, including the house pic
 1. **Pull and update `.env`.**
 
    ```bash
-   cd ~/reterminal-e1001 && git pull
+   cd ~/Projects/reterminal-e1001 && git pull
    cd larapaper
    nano .env   # add the "Weather screen" block from .env.example
    ```
@@ -60,7 +60,7 @@ It turns all that into ready-to-draw JSON for LaraPaper, including the house pic
    - `WEATHER_BRIDGE_TOKEN` is optional. Weather isn't private, so you can leave it empty.
    - Check that `SCREEN_ORDER` lists `weather` where you want its dot (see *Page dots* in the [setup guide](../docs/SETUP.md#page-dots)).
    - For a first look without going online, set `WEATHER_DEMO=1`.
-   - Optional: copy the house pictures into `~/reterminal-e1001/weather/images/` (see [`images/README.md`](images/README.md)).
+   - Optional: copy the house pictures into `~/Projects/reterminal-e1001/weather/images/` (see [`images/README.md`](images/README.md)).
 
 2. **Start it.**
 

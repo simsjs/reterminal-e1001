@@ -39,7 +39,7 @@ rotation on. Without the token, Refresh just re-reads the latest pictures.
 3. Start it:
 
    ```bash
-   cd ~/reterminal-e1001/larapaper
+   cd ~/Projects/reterminal-e1001/larapaper
    docker compose up -d --build viewer
    ```
 
