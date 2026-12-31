@@ -78,33 +78,74 @@ from fastapi.responses import JSONResponse
 
 from common import check_token, flag, page_info, refresh_forever, setting
 
-NAME = "cars"
-log = logging.getLogger("cars")
+# This file can run as more than one page. suvs.py loads it a second time with its own PANEL
+# (name, settings prefix and defaults); on its own it's the Polestar 3 / EX90 "cars" page.
+PANEL: dict[str, Any] = globals().get("PANEL") or {}
+NAME = PANEL.get("name", "cars")
+PREFIX = PANEL.get("prefix", "CARS")
+DEFAULTS = {
+    "SEARCHES": "Polestar 3:45000, Volvo EX90", "PACKS": "Polestar 3: Pilot + Plus", "DRIVETRAIN": "Volvo EX90: AWD",
+    "TITLE_TABS": "polestar-3=Polestar 3; volvo-ex90=EX90", "DATA_DIR": "/data/cars", "REFRESH_MINUTES": "240",
+    "MONTHLY_CALLS": "900",
+} | PANEL.get("defaults", {})
+# Settings each page has for itself; any other setting a second page leaves unset falls back to CARS_<NAME>.
+OWN = {"SEARCHES", "PACKS", "DRIVETRAIN", "TITLE_SHEET", "TITLE_TABS", "PICTURES", "DATA_DIR",
+       "REFRESH_MINUTES", "MONTHLY_CALLS", "DEMO"}
+log = logging.getLogger(NAME)
+
+
+def cfg(name: str, default: str = "") -> str:
+    """<PREFIX>_<name>, else (for a second page) CARS_<name>, else this page's default."""
+    v = os.getenv(f"{PREFIX}_{name}")
+    if v is None and PREFIX != "CARS" and name not in OWN:
+        v = os.getenv(f"CARS_{name}")
+    return v if v is not None else DEFAULTS.get(name, default)
 
 TZ = ZoneInfo(os.getenv("TZ") or "America/New_York")
-API_KEY = setting("CARS", "API_KEY").strip()
-BRIDGE_TOKEN = setting("CARS", "BRIDGE_TOKEN")
-REFRESH_MINUTES = max(60, int(setting("CARS", "REFRESH_MINUTES", "240") or 240))
-MONTHLY_CALLS = int(setting("CARS", "MONTHLY_CALLS", "900") or 900)
-CONDITION = (setting("CARS", "CONDITION", "used") or "used").strip().lower()
-MIN_PRICE = int(setting("CARS", "MIN_PRICE", "15000") or 15000)
-ZIP = setting("CARS", "ZIP").strip()
-DISTANCE = setting("CARS", "DISTANCE").strip()
-NEW_HOURS = int(setting("CARS", "NEW_HOURS", "48") or 48)
-PHOTOS = (setting("CARS", "PHOTOS", "on") or "on").strip().lower() in ("1", "on", "true", "yes")
-STUDIO = (setting("CARS", "STUDIO", "on") or "on").strip().lower() in ("1", "on", "true", "yes")
-IMAGES_DIR = Path(setting("CARS", "IMAGES_DIR", "/app/images/cars"))
-DATA_DIR = Path(setting("CARS", "DATA_DIR", "/data/cars"))
-DEMO = flag("CARS", "DEMO")
-ACCIDENTS = (setting("CARS", "ACCIDENTS", "none") or "none").strip().lower()
-SHEET_FALLBACK = (setting("CARS", "SHEET_FALLBACK", "on") or "on").strip().lower() in ("1", "on", "true", "yes")
-SHEET_MAX_AGE = int(setting("CARS", "SHEET_MAX_AGE_DAYS", "4") or 4)
-_sheet = setting("CARS", "TITLE_SHEET").strip()
+API_KEY = cfg("API_KEY").strip()
+BRIDGE_TOKEN = cfg("BRIDGE_TOKEN")
+REFRESH_MINUTES = max(60, int(cfg("REFRESH_MINUTES") or 240))
+MONTHLY_CALLS = int(cfg("MONTHLY_CALLS") or 900)
+CONDITION = (cfg("CONDITION", "used") or "used").strip().lower()
+MIN_PRICE = int(cfg("MIN_PRICE", "15000") or 15000)
+ZIP = cfg("ZIP").strip()
+DISTANCE = cfg("DISTANCE").strip()
+NEW_HOURS = int(cfg("NEW_HOURS", "48") or 48)
+PHOTOS = (cfg("PHOTOS", "on") or "on").strip().lower() in ("1", "on", "true", "yes")
+STUDIO = (cfg("STUDIO", "on") or "on").strip().lower() in ("1", "on", "true", "yes")
+IMAGES_DIR = Path(cfg("IMAGES_DIR", "/app/images/cars"))
+DATA_DIR = Path(cfg("DATA_DIR"))
+DEMO = cfg("DEMO", "0").strip().lower() in ("1", "true", "yes", "on")
+ACCIDENTS = (cfg("ACCIDENTS", "none") or "none").strip().lower()
+SHEET_FALLBACK = (cfg("SHEET_FALLBACK", "on") or "on").strip().lower() in ("1", "on", "true", "yes")
+SHEET_MAX_AGE = int(cfg("SHEET_MAX_AGE_DAYS", "4") or 4)
+_sheet = cfg("TITLE_SHEET").strip()
 _m = re.search(r"/d/([A-Za-z0-9_-]{20,})", _sheet)
 TITLE_SHEET = _m.group(1) if _m else _sheet
 TITLE_TABS = {k.strip().lower(): v.strip() for k, _, v in
-              (part.partition("=") for part in (setting("CARS", "TITLE_TABS", "polestar-3=Polestar 3; volvo-ex90=EX90")).split(";"))
+              (part.partition("=") for part in (cfg("TITLE_TABS")).split(";"))
               if k.strip() and v.strip()}
+# auto.dev's free plan: 1,000 calls a month for the whole account, shared by every car page.
+ACCOUNT_CALLS = int(os.getenv("AUTODEV_MONTHLY_CALLS") or 950)
+CALLS_FILE = Path(os.getenv("AUTODEV_CALLS_FILE") or "/data/cars/api-calls.json")
+
+
+def _shared_calls(month: str) -> dict[str, int]:
+    try:
+        d = json.loads(CALLS_FILE.read_text())
+        return {k: int(v) for k, v in d.get("calls", {}).items()} if d.get("month") == month else {}
+    except Exception:
+        return {}
+
+
+def _save_shared_calls(month: str, calls: dict[str, int]) -> None:
+    try:
+        CALLS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CALLS_FILE.write_text(json.dumps({"month": month, "calls": calls}))
+    except Exception as err:
+        log.warning("Could not save the shared auto.dev call count: %s", err)
+
+
 VIN_RE = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b")
 
 
@@ -143,9 +184,9 @@ def zip_point(z: Any) -> tuple[float, float] | None:
     return ZIPS[min(near, key=lambda k: abs(int(k) - int(z)))] if near else None
 
 
-HOME_ZIP = setting("CARS", "HOME_ZIP", "22042").strip()
-HOME = zip_point(HOME_ZIP) or (_float(setting("CARS", "HOME_LAT") or os.getenv("WEATHER_LAT", "")),
-                               _float(setting("CARS", "HOME_LON") or os.getenv("WEATHER_LON", "")))
+HOME_ZIP = cfg("HOME_ZIP", "22042").strip()
+HOME = zip_point(HOME_ZIP) or (_float(cfg("HOME_LAT") or os.getenv("WEATHER_LAT", "")),
+                               _float(cfg("HOME_LON") or os.getenv("WEATHER_LON", "")))
 
 API = "https://api.auto.dev/listings"
 PAGE = 20           # the free plan's largest page
@@ -180,7 +221,7 @@ def parse_searches(raw: str) -> list[dict[str, Any]]:
     return out[:2]
 
 
-SEARCHES = parse_searches(setting("CARS", "SEARCHES", "Polestar 3:45000, Volvo EX90"))
+SEARCHES = parse_searches(cfg("SEARCHES"))
 
 # Trims that come with every pack, so they qualify without naming them (Polestar 3 Launch
 # Editions have the Pilot and Plus packs as standard).
@@ -199,8 +240,8 @@ def parse_packs(raw: str) -> dict[str, list[str]]:
     return out
 
 
-PACKS = parse_packs(setting("CARS", "PACKS", "Polestar 3: Pilot + Plus"))
-DRIVETRAINS = {k: v[0].upper() for k, v in parse_packs(setting("CARS", "DRIVETRAIN", "Volvo EX90: AWD")).items()}
+PACKS = parse_packs(cfg("PACKS"))
+DRIVETRAINS = {k: v[0].upper() for k, v in parse_packs(cfg("DRIVETRAIN")).items()}
 for _s in SEARCHES:
     _s["packs"] = PACKS.get(_s["key"], [])
     _s["drivetrain"] = DRIVETRAINS.get(_s["key"], "")
@@ -378,13 +419,26 @@ class Memory:
 
     # API allowance
     def calls_left(self, now: datetime) -> int:
+        """Calls this page may still make this month: within its own limit, and within the
+        account's free allowance, which every car page shares (AUTODEV_MONTHLY_CALLS)."""
         month = now.strftime("%Y-%m")
         if self.data.get("month") != month:
             self.data["month"], self.data["calls"] = month, 0
-        return MONTHLY_CALLS - int(self.data.get("calls", 0))
+        own = int(self.data.get("calls", 0))
+        shared = _shared_calls(month)
+        if shared.get(NAME) != own:          # keep this page's count in the shared file
+            shared[NAME] = own
+            _save_shared_calls(month, shared)
+        return min(MONTHLY_CALLS - own, ACCOUNT_CALLS - sum(shared.values()))
 
     def count_call(self) -> None:
+        month = datetime.now(TZ).strftime("%Y-%m")
+        if self.data.get("month") != month:
+            self.data["month"], self.data["calls"] = month, 0
         self.data["calls"] = int(self.data.get("calls", 0)) + 1
+        shared = _shared_calls(month)
+        shared[NAME] = int(self.data["calls"])
+        _save_shared_calls(month, shared)
 
     def reset_if_changed(self, key: str, signature: str) -> None:
         """Forget a model's cars and daily lows when what counts as a match changes,
@@ -487,7 +541,7 @@ STUDIO_DEFAULTS: dict[str, list[str]] = {
 
 def _studio_urls(key: str) -> list[str]:
     extra: dict[str, list[str]] = {}
-    for part in setting("CARS", "PICTURES").split(";"):
+    for part in cfg("PICTURES").split(";"):
         k, _, urls = part.partition("=")
         if k.strip() and urls.strip():
             extra[k.strip().lower()] = [u.strip() for u in urls.split("|") if u.strip()]
@@ -737,6 +791,10 @@ DEMO_POOL = {
                        colours=["Snow", "Thunder", "Magnesium", "Space", "Jupiter", "Storm"], base=(41500, 62000)),
     "volvo-ex90": dict(years=(2025, 2026), trims=["Twin Motor Plus", "Twin Motor Ultra", "Twin Motor Performance Ultra"],
                        colours=["Crystal White", "Onyx Black", "Denim Blue", "Vapour Grey", "Sand Dune", "Silver Dawn"], base=(54000, 82000)),
+    "kia-ev9": dict(years=(2024, 2026), trims=["Light Long Range RWD", "Wind AWD", "Land AWD", "GT-Line AWD"],
+                    colours=["Snow White Pearl", "Pebble Gray", "Panthera Metal", "Aurora Black Pearl", "Ocean Blue"], base=(36000, 62000)),
+    "hyundai-ioniq-9": dict(years=(2025, 2026), trims=["S RWD", "SE AWD", "SEL AWD", "Performance Limited AWD", "Calligraphy AWD"],
+                            colours=["Ceramic White", "Abyss Black", "Celadon Gray", "Ecotronic Gray", "Cosmic Blue"], base=(44000, 72000)),
 }
 DEMO_PLACES = [("Princeton, NJ", 40.35, -74.66), ("Tysons, VA", 38.92, -77.22), ("Portland, OR", 45.52, -122.68),
                ("Rockville, MD", 39.08, -77.15), ("Ramsey, NJ", 41.06, -74.14), ("Raleigh, NC", 35.78, -78.64),
@@ -1061,6 +1119,7 @@ def health() -> dict[str, Any]:
         "demo": DEMO,
         "models": [s["label"] for s in SEARCHES],
         "calls_this_month": source.mem.data.get("calls", 0),
+        "calls_all_car_pages": _shared_calls(datetime.now(TZ).strftime("%Y-%m")),
         "title_sheet": {k: {"read_at": v.get("at"), "cars": len(v.get("vins", []))}
                         for k, v in source.mem.data.get("title_sheet", {}).items()} if TITLE_SHEET else "not set",
         "matching": source.diag,
@@ -1069,7 +1128,7 @@ def health() -> dict[str, Any]:
     }
 
 
-@router.get("/cars.json")
+@router.get(f"/{NAME}.json")
 async def cars_json(request: Request) -> JSONResponse:
     check_token(request, BRIDGE_TOKEN)
     if source.panel:

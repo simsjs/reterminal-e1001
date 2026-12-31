@@ -13,6 +13,8 @@ Each model gets a column with:
 
 The preview uses made-up listings and a plain drawing in place of the studio pictures.
 
+There's a second page on the same code for the Kia EV9 and Hyundai Ioniq 9: see [`suvs/README.md`](../suvs/README.md). Both pages share auto.dev's 1,000 free calls a month.
+
 ## How it works
 
 The screen is one part of the `bridges` service (`bridges/cars.py`, which LaraPaper reaches as `cars-bridge`). Every 3 hours it asks the [auto.dev Vehicle Listings API](https://www.auto.dev/listings) for the 20 cheapest used cars of each model across the US, which covers listings from US dealers. It remembers what it has seen (in the `cars` Docker volume) to spot new cars and price cuts, and the lowest price each day for the trend line.
