@@ -24,6 +24,11 @@ Environment:
                             pack, or is a trim that comes with them all (Polestar 3 Launch Edition). Empty = any car
     CARS_DRIVETRAIN         drivetrain per model: "Make Model: AWD", models separated by ";".
                             Default "Volvo EX90: AWD". Empty = any drivetrain
+    CARS_FEATURES           equipment a car must have, per model: "Kia EV9: 360 camera". auto.dev doesn't list
+                            equipment, so it's judged by trim and model year (see FEATURE_TRIMS)
+    CARS_BUDGET_ONLY        "on": show only cars under the model's budget, instead of highlighting them (default off)
+    CARS_SHEET_ONLY         "on": with a title sheet, look up only the sheet's cars and skip the general search,
+                            which saves one auto.dev call per model per refresh (default off)
     CARS_ACCIDENTS          "none" (default): only cars whose history reports no accidents (cars with no
                             history are left out); "unknown-ok": leave out only cars with a reported
                             accident; "any": no accident check
@@ -89,8 +94,8 @@ DEFAULTS = {
     "MONTHLY_CALLS": "900",
 } | PANEL.get("defaults", {})
 # Settings each page has for itself; any other setting a second page leaves unset falls back to CARS_<NAME>.
-OWN = {"SEARCHES", "PACKS", "DRIVETRAIN", "TITLE_SHEET", "TITLE_TABS", "PICTURES", "DATA_DIR",
-       "REFRESH_MINUTES", "MONTHLY_CALLS", "DEMO"}
+OWN = {"SEARCHES", "PACKS", "DRIVETRAIN", "FEATURES", "BUDGET_ONLY", "SHEET_ONLY", "TITLE_TABS", "PICTURES",
+       "DATA_DIR", "REFRESH_MINUTES", "MONTHLY_CALLS", "DEMO"}
 log = logging.getLogger(NAME)
 
 
@@ -119,6 +124,8 @@ DEMO = cfg("DEMO", "0").strip().lower() in ("1", "true", "yes", "on")
 ACCIDENTS = (cfg("ACCIDENTS", "none") or "none").strip().lower()
 SHEET_FALLBACK = (cfg("SHEET_FALLBACK", "on") or "on").strip().lower() in ("1", "on", "true", "yes")
 SHEET_MAX_AGE = int(cfg("SHEET_MAX_AGE_DAYS", "4") or 4)
+BUDGET_ONLY = cfg("BUDGET_ONLY", "off").strip().lower() in ("1", "on", "true", "yes")
+SHEET_ONLY = cfg("SHEET_ONLY", "off").strip().lower() in ("1", "on", "true", "yes")
 _sheet = cfg("TITLE_SHEET").strip()
 _m = re.search(r"/d/([A-Za-z0-9_-]{20,})", _sheet)
 TITLE_SHEET = _m.group(1) if _m else _sheet
@@ -242,9 +249,38 @@ def parse_packs(raw: str) -> dict[str, list[str]]:
 
 PACKS = parse_packs(cfg("PACKS"))
 DRIVETRAINS = {k: v[0].upper() for k, v in parse_packs(cfg("DRIVETRAIN")).items()}
+FEATURES = parse_packs(cfg("FEATURES"))
+# Which trims come with a feature as standard, by first model year of each rule. Sources: Kia's 2024 EV9
+# feature list; Kelley Blue Book's 2025 and 2026 EV9 and 2026 Ioniq 9 specs. The EV9 Wind gained the
+# 360 camera (Surround View Monitor) for 2026; the Ioniq 9 S and SE don't have it.
+FEATURE_TRIMS: dict[tuple[str, str], list[tuple[int, tuple[str, ...]]]] = {
+    ("kia-ev9", "360 camera"): [(2024, ("land", "gt line", "gt")), (2026, ("wind", "land", "gt line", "gt"))],
+    ("hyundai-ioniq-9", "360 camera"): [(2025, ("sel", "limited", "calligraphy"))],
+}
 for _s in SEARCHES:
+    _s["features"] = FEATURES.get(_s["key"], [])
+    for _f in _s["features"]:
+        if (_s["key"], _f) not in FEATURE_TRIMS:
+            log.warning("%s_FEATURES: don't know which %s trims have %r; ignoring it", PREFIX, _s["label"], _f)
+    _s["features"] = [f for f in _s["features"] if (_s["key"], f) in FEATURE_TRIMS]
     _s["packs"] = PACKS.get(_s["key"], [])
     _s["drivetrain"] = DRIVETRAINS.get(_s["key"], "")
+
+
+def has_features(trim: str, year: Any, s: dict[str, Any]) -> bool:
+    """Does this trim, in this model year, come with every feature the model needs? An unknown
+    year is judged by the oldest rule."""
+    t = re.sub(r"[-_]", " ", (trim or "").lower())
+    try:
+        y = int(year)
+    except (TypeError, ValueError):
+        y = 0
+    for f in s.get("features", []):
+        rules = FEATURE_TRIMS[(s["key"], f)]
+        trims = next((names for start, names in reversed(rules) if y >= start), rules[0][1])
+        if not any(re.search(rf"\b{re.escape(n)}\b", t) for n in trims):
+            return False
+    return True
 
 
 def has_packs(trim: str, s: dict[str, Any]) -> bool:
@@ -316,7 +352,7 @@ def _trim(raw: str | None, model: str) -> str:
     t = re.sub(r"\bEdition\b", "Ed.", t, flags=re.I)   # "Launch Edition" -> "Launch Ed." to fit the big type
     t = re.sub(r"\s{2,}", " ", t).strip(" -·,")
     # "dual motor performance" -> "Dual Motor Performance"; keep codes like "B5" or "PHEV" as they are.
-    return " ".join(w if w.isupper() or any(ch.isdigit() for ch in w) else w.capitalize() for w in t.split())
+    return " ".join(w if w.isupper() or w[1:] != w[1:].lower() or any(ch.isdigit() for ch in w) else w.capitalize() for w in t.split())
 
 
 COLOURS = ("black", "white", "silver", "grey", "gray", "blue", "red", "green", "snow", "space", "thunder",
@@ -365,6 +401,9 @@ def reject_reason(item: dict[str, Any], s: dict[str, Any], trusted: bool = False
         return f"drivetrain {drive or 'not listed'}"
     if not trusted and not has_packs(" ".join(str(_get(item, f) or "") for f in ("vehicle.trim", "vehicle.series", "retailListing.vdp")).replace("-", " "), s):
         return "trim doesn't show the packs"
+    if not trusted and not has_features(" ".join(str(_get(item, f) or "") for f in ("vehicle.trim", "vehicle.series", "vehicle.style")),
+                                        _get(item, "vehicle.year"), s):
+        return "trim without " + " + ".join(s["features"])
     return None
 
 
@@ -756,8 +795,10 @@ def build_column(s: dict[str, Any], cars: list[dict[str, Any]], total: int | Non
                  pic: dict[str, Any] | None) -> dict[str, Any]:
     cars = sorted(cars, key=lambda c: c["price"])
     budget = s["budget"]
+    only = bool(BUDGET_ONLY and budget)
     for c in cars:
-        c["under"] = bool(budget and c["price"] <= budget)
+        # With a hard limit every car shown is under it, so there's nothing to highlight.
+        c["under"] = bool(budget and c["price"] <= budget and not only)
         c["price_s"] = _money(c["price"])
         m = c.get("miles")
         c["miles_s"] = f"{int(m):,} mi" if isinstance(m, (int, float)) and m else ""
@@ -772,16 +813,26 @@ def build_column(s: dict[str, Any], cars: list[dict[str, Any]], total: int | Non
         under_s = f"{under}{'+' if under == len(cars) == PAGE else ''} under {_short_money(budget)}"
     else:
         under_s = ""
+    low, nearest = (_money(cars[0]["price"]) if cars else "–"), None
+    if only:
+        inside = [c for c in cars if c["price"] < budget]
+        if cars and not inside:
+            c = cars[0]
+            nearest = {"price": c["price_s"], "what": " ".join(x for x in (c["year_s"], c["trim"]) if x), "place": c["place"]}
+        cars, count, under_s = inside, len(inside), ""
+        fresh = sum(1 for c in inside if c.get("new"))
     return {
+        "limit": _short_money(budget) if only else "", "nearest": nearest,
+        "needs": [x for x in (s.get("drivetrain"), *("360°" if f == "360 camera" else f for f in s.get("features", []))) if x],
         "key": s["key"], "make": s["make"].upper(), "model": s["model"].upper(), "label": s["label"],
         "count": count, "count_s": f"{count:,}",
-        "low": _money(cars[0]["price"]) if cars else "–",
+        "low": low,
         "budget": _short_money(budget) if budget else "",
         "under_s": under_s, "new_count": fresh,
         "rows": cars[:ROWS], "more": max(0, count - ROWS),
         "trend": mem.trend(s["key"], now),
         "photo": pic,
-        "photo_caption": (f"Cheapest · {cars[0]['place']}" if cars and pic and not pic.get("own") and cars[0].get("place") else ""),
+        "photo_caption": (f"Cheapest · {pic['place']}" if pic and not pic.get("own") and pic.get("place") else ""),
     }
 
 
@@ -792,7 +843,7 @@ DEMO_POOL = {
     "volvo-ex90": dict(years=(2025, 2026), trims=["Twin Motor Plus", "Twin Motor Ultra", "Twin Motor Performance Ultra"],
                        colours=["Crystal White", "Onyx Black", "Denim Blue", "Vapour Grey", "Sand Dune", "Silver Dawn"], base=(54000, 82000)),
     "kia-ev9": dict(years=(2024, 2026), trims=["Light Long Range RWD", "Wind AWD", "Land AWD", "GT-Line AWD"],
-                    colours=["Snow White Pearl", "Pebble Gray", "Panthera Metal", "Aurora Black Pearl", "Ocean Blue"], base=(36000, 62000)),
+                    colours=["Snow White Pearl", "Pebble Gray", "Panthera Metal", "Aurora Black Pearl", "Ocean Blue"], base=(31000, 56000)),
     "hyundai-ioniq-9": dict(years=(2025, 2026), trims=["S RWD", "SE AWD", "SEL AWD", "Performance Limited AWD", "Calligraphy AWD"],
                             colours=["Ceramic White", "Abyss Black", "Celadon Gray", "Ecotronic Gray", "Cosmic Blue"], base=(44000, 72000)),
 }
@@ -813,6 +864,7 @@ def _demo(s: dict[str, Any], mem: Memory, now: datetime) -> tuple[list[dict[str,
             "miles": rng.choice([196, 461, 1037, 2436, 4820, 7922, 11982, 15400]), "cpo": rng.random() < 0.4,
             "place": place, "away": _miles_away(lon, lat), "dealer": "", "photo_url": None,
         })
+    cars = [c for c in cars if has_features(c["trim"], c["year"], s) and not (s.get("drivetrain") == "AWD" and "RWD" in c["trim"])]
     cars.sort(key=lambda c: c["price"])
     # A believable month of daily lows, ending at today's.
     if not mem.data["lows"].get(s["key"]):
@@ -959,6 +1011,8 @@ class Source:
             why = reject_reason(i, s, trusted=True)
             if why:
                 reasons[why] = reasons.get(why, 0) + 1
+                if why != "no price":
+                    self.rejected.add(str(_get(i, "vehicle.vin", "vin") or "").upper())
             else:
                 found.append(normalise(i, s, trusted=True))
         diag.update(vin_lookup="ok", looked_up=len(vins[:PAGE]), returned=len(items), passed=len(found), dropped=reasons)
@@ -971,6 +1025,7 @@ class Source:
         self.error: str | None = None
         self.last_ok: datetime | None = None
         self.mem = Memory(DATA_DIR / ("demo.json" if DEMO else "state.json"))
+        self.rejected: set[str] = set()
         self.diag: dict[str, dict[str, Any]] = {}   # per model: where the cars dropped out, for /health
 
     async def _trims(self, client: httpx.AsyncClient, s: dict[str, Any], now: datetime) -> list[str] | None:
@@ -1033,11 +1088,14 @@ class Source:
         headers = {"User-Agent": "reterminal-e1001 (personal e-paper display)", "Accept": "application/json"}
         async with httpx.AsyncClient(timeout=30, headers=headers, follow_redirects=True) as client:
             for s in SEARCHES:
-                signature = "+".join(s.get("packs", [])) + ("/" + s["drivetrain"] if s.get("drivetrain") else "") + "/accidents-" + ACCIDENTS + ("/clean-titles" if TITLE_SHEET else "")
+                signature = "+".join(s.get("packs", [])) + ("/" + s["drivetrain"] if s.get("drivetrain") else "") + "/accidents-" + ACCIDENTS + ("/clean-titles" if TITLE_SHEET else "") + "".join("/" + f for f in s.get("features", []))
                 self.mem.reset_if_changed(s["key"], signature)
-                trims = None if DEMO else await self._trims(client, s, now)
+                sheet_only = bool(SHEET_ONLY and TITLE_SHEET and not DEMO)
+                trims = None if DEMO or sheet_only else await self._trims(client, s, now)
                 if DEMO:
                     cars, total = _demo(s, self.mem, now)
+                elif sheet_only:
+                    cars, total = [], None   # the sheet's cars are looked up by VIN below
                 elif trims == []:
                     cars, total = [], 0
                 else:
@@ -1073,10 +1131,11 @@ class Source:
                     diag["matched_in_cheapest"] = len(in_cheapest)
                     # The sheet's other cars, cheapest first (the lookup takes 20 at a time).
                     missing = sorted(clean - have, key=lambda v: rows.get(v, {}).get("price") or 10**9)
+                    self.rejected = set()   # cars the lookup turned down: they mustn't come back via the sheet
                     extra = await self._by_vin(client, s, missing) if missing and not DEMO else []
                     cars = in_cheapest + [c for c in extra if c["vin"] in clean and c["vin"] not in have]
                     if SHEET_FALLBACK and not DEMO:
-                        cars += self._from_sheet(s, rows, {c["vin"] for c in cars}, now)
+                        cars += self._from_sheet(s, rows, {c["vin"] for c in cars} | self.rejected, now)
                     diag["shown"] = len(cars)
                     total = len(cars)
                 self.mem.note(s["key"], cars, now)
@@ -1089,10 +1148,15 @@ class Source:
                         if added:
                             log.info("%s: filled in %d earlier days of the trend from when today's cars were listed",
                                      s["label"], added)
-                pic = await picture(client, s, min(cars, key=lambda c: c["price"]) if cars else None)
+                # The cheapest car with a photo: cars shown from the sheet alone don't come with one.
+                with_photo = [c for c in cars if c.get("photo_url")] or cars
+                star = min(with_photo, key=lambda c: c["price"]) if with_photo else None
+                pic = await picture(client, s, star)
+                if pic and star:
+                    pic["place"] = star.get("place") if star is min(cars, key=lambda c: c["price"]) else ""
                 col = build_column(s, cars, total, self.mem, now, pic)
                 col["checked"] = clean is not None
-                col["listed_s"] = f"{listed:,}" if listed is not None else ""
+                col["listed_s"] = f"{listed:,}" if listed is not None and not sheet_only else ""
                 col["sheet_count"] = len(clean) if clean is not None else None
                 columns.append(col)
                 log.info("Refreshed %s: %s for sale, lowest %s", s["label"], columns[-1]["count_s"], columns[-1]["low"])

@@ -105,12 +105,13 @@
       <div class="cm-make">{{ col.make }}</div>
       <div class="cm-model">{{ col.model }}</div>
     </div>
-    <div class="cm-count"><b>{{ col.count_s }}</b><span>{% if col.checked %}CLEAN TITLE{% else %}FOR SALE{% endif %}</span></div>
+    <div class="cm-count"><b>{{ col.count_s }}</b><span>{% if col.limit != "" %}UNDER {{ col.limit | upcase }}{% elsif col.checked %}CLEAN TITLE{% else %}FOR SALE{% endif %}</span></div>
   </div>
   <div class="cm-sub">
     <span>From <span class="lo">{{ col.low }}</span></span>
     {% if col.under_s != "" %}<span class="cm-tag{% if col.under_s contains '0 under' %} out{% endif %}">{{ col.under_s | upcase }}</span>{% endif %}
-    {% if col.new_count > 0 %}<span class="cm-tag out">{{ col.new_count }} NEW</span>{% endif %}
+    <span class="cm-tag out">{% if col.checked %}CLEAN{% if col.needs != empty %} · {% endif %}{% endif %}{{ col.needs | join: " · " | upcase }}</span>
+    {% if col.new_count > 0 %}<span class="cm-tag">{{ col.new_count }} NEW</span>{% endif %}
   </div>
 
   <div class="cm-media">
@@ -135,10 +136,14 @@
 
   <div class="cm-listhead">
     <span class="cm-label">Cheapest</span>
-    <span class="cm-label" style="font-weight: 400">{% if col.budget != "" %}<b style="background:#000;color:#fff;padding:1px 3px;border-radius:2px">$</b> = under {{ col.budget }}{% endif %}{% if col.more > 0 %}{% if col.budget != "" %} · {% endif %}+{{ col.more }} more{% endif %}</span>
+    <span class="cm-label" style="font-weight: 400">{% if col.budget != "" and col.limit == "" %}<b style="background:#000;color:#fff;padding:1px 3px;border-radius:2px">$</b> = under {{ col.budget }}{% endif %}{% if col.more > 0 %}{% if col.budget != "" and col.limit == "" %} · {% endif %}+{{ col.more }} more{% endif %}</span>
   </div>
   {% if col.rows == empty %}
-    <div class="cm-empty" style="padding: 10px"><div style="font-size: 18px; font-weight: 700">{% if col.checked %}No clean-title cars listed right now{% else %}None for sale right now{% endif %}</div>{% if col.checked %}<div style="font-size: 13px; font-weight: 500">{{ col.sheet_count }} on the clean-title sheet · {{ col.listed_s }} listed</div>{% endif %}</div>
+    <div class="cm-empty" style="padding: 10px">
+      <div style="font-size: 20px; font-weight: 700">{% if col.limit != "" %}None under {{ col.limit }} right now{% elsif col.checked %}No clean-title cars listed right now{% else %}None for sale right now{% endif %}</div>
+      {% if col.nearest %}<div style="font-size: 15px; font-weight: 500; line-height: 1.35">Closest match: <b>{{ col.nearest.price }}</b><br>{{ col.nearest.what }}{% if col.nearest.place != "" %} · {{ col.nearest.place }}{% endif %}</div>
+      {% elsif col.checked %}<div style="font-size: 14px; font-weight: 500">{{ col.sheet_count }} on the clean-title sheet</div>{% endif %}
+    </div>
   {% else %}
   <div>
     {% for c in col.rows %}

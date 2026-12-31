@@ -123,12 +123,15 @@ services:
       - CARS_DEMO=${CARS_DEMO:-0}
       # EV SUV market page (Kia EV9 and Hyundai Ioniq 9): same screen, own settings. Anything not set
       # here falls back to the CARS_ value (API key, home ZIP, accidents rule...). See suvs/README.md.
-      - SUVS_SEARCHES=${SUVS_SEARCHES:-Kia EV9, Hyundai Ioniq 9}
+      - SUVS_SEARCHES=${SUVS_SEARCHES:-Kia EV9:40000, Hyundai Ioniq 9:40000}
       - SUVS_PACKS=${SUVS_PACKS-}
-      - SUVS_DRIVETRAIN=${SUVS_DRIVETRAIN-}
+      - "SUVS_DRIVETRAIN=${SUVS_DRIVETRAIN-Kia EV9: AWD; Hyundai Ioniq 9: AWD}"
+      - "SUVS_FEATURES=${SUVS_FEATURES-Kia EV9: 360 camera; Hyundai Ioniq 9: 360 camera}"
+      - SUVS_BUDGET_ONLY=${SUVS_BUDGET_ONLY:-on}
+      - SUVS_SHEET_ONLY=${SUVS_SHEET_ONLY:-on}
       - SUVS_REFRESH_MINUTES=${SUVS_REFRESH_MINUTES:-720}
       - SUVS_MONTHLY_CALLS=${SUVS_MONTHLY_CALLS:-200}
-      - SUVS_TITLE_SHEET=${SUVS_TITLE_SHEET:-}
+      - SUVS_TITLE_SHEET=${SUVS_TITLE_SHEET:-${CARS_TITLE_SHEET:-}}
       - SUVS_TITLE_TABS=${SUVS_TITLE_TABS:-kia-ev9=EV9; hyundai-ioniq-9=Ioniq 9}
       - SUVS_PICTURES=${SUVS_PICTURES:-}
       - SUVS_DEMO=${SUVS_DEMO:-0}
