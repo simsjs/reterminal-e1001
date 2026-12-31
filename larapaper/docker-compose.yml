@@ -76,7 +76,7 @@ services:
       - "${LOCAL_BIND:-127.0.0.1}:4571:8765"   # fitness raw data, from the Pi only: http://localhost:4571/fitness.json?token=<STRAVA_BRIDGE_TOKEN>
       - "${LOCAL_BIND:-127.0.0.1}:4572:8765"   # weather raw data, from the Pi only: http://localhost:4572/weather.json
       - "${LOCAL_BIND:-127.0.0.1}:4573:8765"   # Premier League raw data, from the Pi only: http://localhost:4573/football.json
-      - "${LOCAL_BIND:-127.0.0.1}:4575:8765"   # car market raw data, from the Pi only: http://localhost:4575/cars.json
+      - "${LOCAL_BIND:-127.0.0.1}:4575:8765"   # car market raw data, from the Pi only: http://localhost:4575/cars.json and /suvs.json
     environment:
       - TZ=${TZ:-America/New_York}
       - SCREEN_ORDER=${SCREEN_ORDER:-week,polestar,energy,fitness,weather,football}   # page dots, see README
@@ -121,6 +121,22 @@ services:
       - CARS_PICTURES=${CARS_PICTURES:-}
       - CARS_PHOTOS=${CARS_PHOTOS:-on}
       - CARS_DEMO=${CARS_DEMO:-0}
+      # EV SUV market page (Kia EV9 and Hyundai Ioniq 9): same screen, own settings. Anything not set
+      # here falls back to the CARS_ value (API key, home ZIP, accidents rule...). See suvs/README.md.
+      - SUVS_SEARCHES=${SUVS_SEARCHES:-Kia EV9:40000, Hyundai Ioniq 9:40000}
+      - SUVS_PACKS=${SUVS_PACKS-}
+      - "SUVS_DRIVETRAIN=${SUVS_DRIVETRAIN-Kia EV9: AWD; Hyundai Ioniq 9: AWD}"
+      - "SUVS_FEATURES=${SUVS_FEATURES-Kia EV9: 360 camera; Hyundai Ioniq 9: 360 camera}"
+      - SUVS_BUDGET_ONLY=${SUVS_BUDGET_ONLY:-on}
+      - SUVS_SHEET_ONLY=${SUVS_SHEET_ONLY:-on}
+      - SUVS_REFRESH_MINUTES=${SUVS_REFRESH_MINUTES:-720}
+      - SUVS_MONTHLY_CALLS=${SUVS_MONTHLY_CALLS:-200}
+      - SUVS_TITLE_SHEET=${SUVS_TITLE_SHEET:-${CARS_TITLE_SHEET:-}}
+      - SUVS_TITLE_TABS=${SUVS_TITLE_TABS:-kia-ev9=EV9; hyundai-ioniq-9=Ioniq 9}
+      - SUVS_PICTURES=${SUVS_PICTURES:-}
+      - SUVS_DEMO=${SUVS_DEMO:-0}
+      # auto.dev's free 1,000 calls a month are shared by both car pages.
+      - AUTODEV_MONTHLY_CALLS=${AUTODEV_MONTHLY_CALLS:-950}
       # Fitness screen (Strava)
       - STRAVA_BRIDGE_TOKEN=${STRAVA_BRIDGE_TOKEN:-}
       - STRAVA_CLIENT_ID=${STRAVA_CLIENT_ID:-}

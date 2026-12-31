@@ -35,9 +35,10 @@ import dominion  # noqa: E402
 import football  # noqa: E402
 import polestar  # noqa: E402
 import strava  # noqa: E402
+import suvs  # noqa: E402
 import weather  # noqa: E402
 
-SCREENS = [weather, strava, polestar, dominion, football, cars]
+SCREENS = [weather, strava, polestar, dominion, football, cars, suvs]
 
 
 @asynccontextmanager
